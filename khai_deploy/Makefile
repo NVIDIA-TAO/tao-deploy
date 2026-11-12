@@ -1,8 +1,7 @@
 # khai-deploy: the deploy part of the model gear — gear rules for the host, ops for the deploy container.
-# tao-core is a sibling checkout until its commits are pushed: TAO_CORE names it (this folder sits
-# one level below the repository root, so the default is ../../tao-khai); its khai/ folder is the
-# `khai` project.
-TAO_CORE ?= ../../tao-khai
+# tao-core is this repository's tao-core submodule (khai/tao-khai, pinned): TAO_CORE names it; its khai/
+# folder is the `khai` project.
+TAO_CORE ?= ../tao-core
 KHAI = $(TAO_CORE)/khai
 PY ?= python3.12
 VERSION_OF = sed -n 's/^version = "\(.*\)"/\1/p'
@@ -10,7 +9,7 @@ CONTRACT_OF = sed -n 's/^CONTRACT_VERSION = \([0-9][0-9]*\).*/\1/p'
 
 .PHONY: dev test lint wheels image
 dev:
-	@test -d $(KHAI) || { echo 'TAO_CORE is not a checkout of tao-khai (default ../../tao-khai)'; exit 1; }
+	@test -d $(KHAI) || { echo 'TAO_CORE has no khai/ folder (default ../tao-core): run git submodule update --init tao-core'; exit 1; }
 	uv venv --python 3.12 .venv
 	uv pip install --python .venv/bin/python -e "$(KHAI)[op]" -e ".[dev]"
 
