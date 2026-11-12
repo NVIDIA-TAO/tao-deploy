@@ -1,0 +1,20 @@
+# The ops this gear package starts as Jobs. tests/gear/test_ops_yaml.py checks it against the builders and
+# against `khai-op describe`. measure_students is not built and starts nothing.
+ops:
+  - name: measure
+    summary: Measure a checkpoint or students where they run, on samples of a dataset role.
+    # The deploy stack declares `measure` but has no method for it yet; the only method is the model stack's.
+    stack: model
+    started_by: [check_deployment, student_eval]
+    components: [student.check-deployment, student.evaluate]
+    inputs: [schema_version, model, pack, config, checkpoint, students, student, dataset, dataset_role, deployment, guards, kpi, scoring]
+    outputs: [holds, scores]                 # check_deployment reads holds; student_eval reads scores
+    methods: [local_gpu]
+  - name: compile
+    summary: Compile the chosen student for its deployment target.
+    stack: deploy
+    started_by: [compile]
+    components: [student.compile]
+    inputs: [schema_version, model, student, deployment]
+    outputs: [engine]
+    methods: [tensorrt]                      # registered skeleton: the Job fails with not_implemented
