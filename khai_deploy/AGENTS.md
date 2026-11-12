@@ -34,7 +34,7 @@ operation runtime in `khai.op`.
 ## Commits and tests
 
 Title `[KHAI-<id>][<Type>] <imperative title>`, `git commit -s`, no `Co-Authored-By`; commit locally.
-`make dev` installs `khai[op]` editable from the sibling tao-khai checkout `$(TAO_CORE)` (default
-`../../tao-khai`, its `khai/` folder is the `khai` project) plus this project editable; `make test`
+`make dev` installs `khai[op]` editable from the `tao-core` submodule `$(TAO_CORE)` (default
+`../tao-core`, its `khai/` folder is the `khai` project) plus this project editable; `make test`
 runs pytest; `make lint` runs lint-imports; `make image` builds the container from the `dist/`
 wheels (needs Docker).

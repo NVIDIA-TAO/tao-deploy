@@ -21,8 +21,8 @@ khai_deploy/
 └── tests/gear tests/ops
 ```
 
-tao-core is a sibling checkout, not a submodule: `TAO_CORE` (default `../../tao-khai`) names it
-until its commits are pushed and pinned; a fresh clone needs that sibling checkout.
+tao-core is this repository's `tao-core` submodule, pinned to khai/tao-khai (`TAO_CORE`, default
+`../tao-core`): run `git submodule update --init tao-core` in a fresh clone.
 
 ```bash
 make dev      # editable khai[op] from $(TAO_CORE) plus this project
