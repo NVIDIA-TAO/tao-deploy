@@ -42,10 +42,10 @@ Nothing.
 |---|---|
 | Step `measure_students` | Building a workflow that uses it fails with `not_implemented`: profiling candidates on the target before training needs a measure component for students. |
 | Method `compile.tensorrt` | A registered skeleton in the deploy stack: a `compile` Job fails with `not_implemented`. |
-| An engine-side `measure` method | The deploy stack declares the operation `measure` but registers no method for it. The only `measure` method is `local_gpu`, of the model stack: it times the PyTorch model on the worker's device. |
+| Methods `measure.trt_latency`, `measure.trt_accuracy` | Registered skeletons in the deploy stack. `trt_latency` is the default `measure` method, so a `check_deployment` or `student_eval` Job fails with `not_implemented` until it is built. `local_gpu` (the model stack: times the PyTorch model on the worker's device) runs only when chosen, e.g. `methods.measure.default: local_gpu` in the site's CV defaults. |
 
 ## Where the ops run
 
-The method a Job carries decides which container can run it. `measure` with `local_gpu` runs in the PyTorch
-container (stack `model`). `compile` is an operation of the `deploy` stack and runs in the deploy container.
+The method a Job carries decides which container can run it. `measure` with `trt_latency` / `trt_accuracy`
+(the default) runs in the deploy container; with `local_gpu`, in the PyTorch container (stack `model`). `compile` is an operation of the `deploy` stack and runs in the deploy container.
 `ops.yaml` lists the ops this package starts.

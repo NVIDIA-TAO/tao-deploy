@@ -30,7 +30,7 @@ def test_describe_under_khAI_stack_deploy_lists_just_its_operations_and_no_model
         plugins.reset()
         document = container.describe()
     assert set(document["operations"]) == {"compile", "measure"}
-    assert document["capabilities"]["stacks"] == {"deploy": {"compile": ["tensorrt"], "measure": []}}
+    assert document["capabilities"]["stacks"] == {"deploy": {"compile": ["tensorrt"], "measure": ["trt_accuracy", "trt_latency"]}}
     assert document["capabilities"]["models"] == []
 
 
@@ -44,8 +44,10 @@ def test_a_job_for_an_inactive_operation_is_refused_typed(tmp_path):
     assert raised.value.code == ErrorCode.UNSUPPORTED_OPERATION.value
 
 
-def test_a_skeleton_method_fails_not_implemented_naming_itself():
-    cls = registry.get(Module.COMPILE, "tensorrt")
-    with pytest.raises(KhaiError) as raised:
+@pytest.mark.parametrize("module, name", [(Module.COMPILE, "tensorrt"), (Module.MEASURE, "trt_latency"),
+                                          (Module.MEASURE, "trt_accuracy")])
+def test_a_skeleton_method_fails_not_implemented_naming_itself(module, name):
+    cls = registry.get(module, name)
+    with pytest.raises(KhaiError, match=f"{module.value}.{name}") as raised:
         cls(method_params(cls.module, cls.name)).run({}, None)
     assert raised.value.code == "not_implemented"
