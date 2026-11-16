@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""The deploy stack's plug-in: the compile methods (compile, measure)."""
+"""The deploy stack's plug-in: the compile and measure methods."""
 
 from pathlib import Path
 
@@ -19,7 +19,7 @@ PACK_BACKED = {
 
 def _register(tables: Registries) -> None:
     """Import the deploy stack's method packages and offer its pack-backed Job components."""
-    load("khai_deploy.ops.methods")  # registers the compile methods
+    load("khai_deploy.ops.methods")  # registers the compile and measure methods
 
     tables.components.append(method_components(PACK_BACKED))
 
