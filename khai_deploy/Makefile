@@ -14,6 +14,9 @@ BASE_IMAGE ?= nvcr.io/nvidia/tensorrt:26.03-py3
 GPUS ?= --gpus all
 IMAGE_VENV = .venv-image
 PYCUDA = pycuda==2026.1
+# Test-only tools of image-dev, at TAO's pins (docker/requirements-dev.txt): onnx builds the gpu tests' tiny graphs.
+# NumPy stays the base image's (pinned to its version), as in the deploy image.
+IMAGE_TEST_TOOLS = onnx==1.21.0
 # Extra docker run options for image-shell/image-test, e.g. DOCKER_ARGS='-v /data:/data:ro'.
 DOCKER_ARGS ?=
 IN_IMAGE = docker run --rm $(TTY) $(GPUS) --shm-size 8g --user $$(id -u):$$(id -g) -e HOME=/tmp \
@@ -46,12 +49,13 @@ image: wheels
 
 # Development on the base image itself (its TensorRT, CUDA, nvcc and Python), with the sources mounted:
 # image-dev makes $(IMAGE_VENV) once (the base's Python with its site-packages, so its TensorRT, plus
-# editable khai[op] and this project, and pycuda built by the base's nvcc); image-shell opens a shell
+# editable khai[op] and this project, pycuda built by the base's nvcc and the test tools); image-shell opens a shell
 # there; image-test runs pytest there, the gpu tests included (PYTEST_ARGS narrows it).
 image-dev:
 	@test -d $(KHAI) || { echo 'TAO_CORE has no khai/ folder (default ../tao-core): run git submodule update --init tao-core'; exit 1; }
 	$(IN_IMAGE) bash -c 'python3 -m venv --without-pip --system-site-packages $(IMAGE_VENV) && \
-		$(IMAGE_VENV)/bin/python -m pip install -q -e "/khai[op]" -e ".[dev]" "$(PYCUDA)"'
+		$(IMAGE_VENV)/bin/python -m pip install -q -e "/khai[op]" -e ".[dev]" "$(PYCUDA)" $(IMAGE_TEST_TOOLS) \
+		"numpy==$$(python3 -c '"'"'import numpy; print(numpy.__version__)'"'"')"'
 
 image-shell: TTY = -it
 image-shell:

@@ -38,13 +38,54 @@ None. This package has no decision point, registers no in-process component and 
 
 Nothing.
 
+## `compile.tensorrt`
+
+Builds every graph of the export (or those the request's `graphs` names) strongly typed on the Job's GPU: the
+export's types decide each layer's precision, so the engine runs at the export's precision. Params (`methods.compile`):
+`workspace_mb`, `optimization_level`, `batch` (`min` / `opt` / `max` of the dynamic batch axis), `hardware_compatibility`,
+`timing_cache`, `strict_precision`. The Job fails typed, before any build, when:
+
+| Cause | Error |
+|---|---|
+| `deployment.runtime` is not `trt` | `not_implemented` |
+| `deployment.precision` differs from the export's (with `strict_precision`; without it the build goes on at the export's) | `invalid_arguments` |
+| `deployment.batch` is outside `batch` (dynamic batch axis), or differs from the export's batch size (static) | `invalid_arguments` |
+| A graph has a dynamic axis other than the first, or `export.json` / a listed file does not check out | `invalid_arguments` / `checksum_mismatch` |
+| No GPU, pycuda or TensorRT in the container | `not_available` |
+
+A failed TensorRT build is `op_failed` with TensorRT's last errors. Building a large graph takes up to about 12 GB of
+host memory.
+
+## `measure.trt_latency`
+
+Times the compiled engines (`EngineMeasureRequest`: every engine of `compiled`, or those `graphs` names) on the
+Job's GPU, as the `student.check-deployment` component, and answers a `DeploymentCheck`. The engines are loaded
+together at the deployment's `batch` (`params.batch` when the deployment sets none), then each is timed alone with
+CUDA events on inputs of its shapes and types: `warmup_runs` untimed, then `timed_runs` timed. Each graph's numbers
+are under `measured.graphs`: `latency_ms` (the median), `latency_p95_ms`, `throughput_per_s`, `memory_mb` (the
+device memory its engine, execution context and I/O buffers took) and `engine_mb`. `params.combine` decides which
+numbers are the measurement the guards read: `sum` (default: every timed graph's latency, p95, memory and size
+added, one batch through each graph in turn) or one graph's name, e.g. `vision`. `holds`: every `system` guard of
+the KPI holds on it. `target.estimated` is true unless the GPU is the deployment's device: `local`, or a GPU whose
+name has a part of `deployment.device`'s (`a100` matches "NVIDIA A100 80GB PCIe"; vendor and family words, memory
+sizes and form factors do not count). The Job fails typed when:
+
+| Cause | Error |
+|---|---|
+| `deployment.runtime` is not `trt`, or `use_samples` is set (feeding dataset samples is not built) | `not_implemented` |
+| A graph of `graphs` or `combine` is not a compiled (or timed) graph | `invalid_arguments` |
+| An engine or `engine.json` is not staged, or they do not match | `invalid_arguments` / `checksum_mismatch` |
+| An engine was built for another TensorRT version, platform or compute capability | `invalid_arguments` |
+| The batch is outside an engine's batch range, or not a static engine's batch | `invalid_arguments` |
+| No GPU, pycuda or TensorRT in the container | `not_available` |
+
 ## Not built yet
 
 | What | Behaviour |
 |---|---|
 | Step `measure_students` | Building a workflow that uses it fails with `not_implemented`: profiling candidates on the target before training needs a measure component for students. |
-| Method `compile.tensorrt` | A registered skeleton in the deploy stack: a `compile` Job fails with `not_implemented`. |
-| Methods `measure.trt_latency`, `measure.trt_accuracy` | Registered skeletons in the deploy stack. `trt_latency` is the default `measure` method, so a `check_deployment` or `student_eval` Job fails with `not_implemented` until it is built. `local_gpu` (the model stack: times the PyTorch model on the worker's device) runs only when chosen, e.g. `methods.measure.default: local_gpu` in the site's CV defaults, and only where `measure` Jobs go to the PyTorch image: khai's built-in config sends them to the deploy image. |
+| Method `measure.trt_accuracy` | A registered skeleton in the deploy stack: a `student_eval` Job fails with `not_implemented`. |
+| Steps sending engines | `trt_latency` is the default `measure` method, but `check_deployment` still sends a checkpoint, which it cannot time: its Job fails with `invalid_arguments` until khai's step sends the compiled engines. `local_gpu` (the model stack: times the PyTorch model on the worker's device) runs only when chosen, e.g. `methods.measure.default: local_gpu` in the site's CV defaults, and only where `measure` Jobs go to the PyTorch image: khai's built-in config sends them to the deploy image. |
 
 ## Where the ops run
 

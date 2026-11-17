@@ -14,6 +14,7 @@ _ROOT = Path(__file__).resolve().parent
 # component -> (kind, the deploy module whose method does the work)
 PACK_BACKED = {
     ComponentId.COMPILER: (ComponentKind.COMPILER, Module.COMPILE),
+    ComponentId.DEPLOYMENT_CHECKER: (ComponentKind.DEPLOYMENT_CHECKER, Module.MEASURE),
 }
 
 

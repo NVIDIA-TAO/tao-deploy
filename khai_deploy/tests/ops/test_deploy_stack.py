@@ -44,8 +44,7 @@ def test_a_job_for_an_inactive_operation_is_refused_typed(tmp_path):
     assert raised.value.code == ErrorCode.UNSUPPORTED_OPERATION.value
 
 
-@pytest.mark.parametrize("module, name", [(Module.COMPILE, "tensorrt"), (Module.MEASURE, "trt_latency"),
-                                          (Module.MEASURE, "trt_accuracy")])
+@pytest.mark.parametrize("module, name", [(Module.MEASURE, "trt_accuracy")])
 def test_a_skeleton_method_fails_not_implemented_naming_itself(module, name):
     cls = registry.get(module, name)
     with pytest.raises(KhaiError, match=f"{module.value}.{name}") as raised:

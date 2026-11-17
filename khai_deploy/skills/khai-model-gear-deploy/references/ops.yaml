@@ -3,9 +3,10 @@
 ops:
   - name: measure
     summary: Measure a checkpoint or students where they run, on samples of a dataset role.
-    # The steps still send a checkpoint, which only the model stack's local_gpu (when chosen) can time; the
-    # default method, the deploy stack's trt_latency (and trt_accuracy), is a registered skeleton until the
-    # steps send engines.
+    # The steps still send a checkpoint, which only the model stack's local_gpu (when chosen) can time. The
+    # default method, the deploy stack's trt_latency, is built and times engines (EngineMeasureRequest: the
+    # compiled slot), which the steps send once khai binds the deployment-checker kind to it; trt_accuracy is
+    # a registered skeleton.
     stack: model
     started_by: [check_deployment, student_eval]
     components: [student.check-deployment, student.evaluate]
@@ -21,4 +22,4 @@ ops:
     # graphs (default every graph) and timing_cache are optional, and the step sends neither.
     inputs: [schema_version, model, exported, deployment, graphs, timing_cache]
     outputs: [engines, checkpoint, precision, hardware, timing_cache]   # Compiled: the engine slot reads it whole
-    methods: [tensorrt]                      # registered skeleton: the Job fails with not_implemented
+    methods: [tensorrt]                      # strongly typed TensorRT build on the Job's GPU (runtime trt only)
