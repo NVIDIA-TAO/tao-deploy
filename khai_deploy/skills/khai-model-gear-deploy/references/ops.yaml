@@ -13,10 +13,12 @@ ops:
     outputs: [holds, scores]                 # check_deployment reads holds; student_eval reads scores
     methods: [local_gpu]
   - name: compile
-    summary: Compile the chosen student for its deployment target.
+    summary: Build an engine for the deployment target from each graph of the chosen student's export.
     stack: deploy
     started_by: [compile]
     components: [student.compile]
-    inputs: [schema_version, model, student, deployment]
-    outputs: [engine]
+    # CompileRequest: the step sends the exported slot (the export step's whole result) and the deployment;
+    # graphs (default every graph) and timing_cache are optional, and the step sends neither.
+    inputs: [schema_version, model, exported, deployment, graphs, timing_cache]
+    outputs: [engines, checkpoint, precision, hardware, timing_cache]   # Compiled: the engine slot reads it whole
     methods: [tensorrt]                      # registered skeleton: the Job fails with not_implemented

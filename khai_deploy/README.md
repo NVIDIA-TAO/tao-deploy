@@ -1,22 +1,19 @@
 # khai-deploy
 
-The deploy part of the KHAI model gear: its gear (the step builders the host's workflow runner calls —
-`check_deployment`, `measure_students`, `student_eval`, `compile`) and its ops (the `compile` methods
-and the `deploy` stack plug-in of the operation container — TensorRT engine builds and on-target
-measurement).
+The deploy part of the KHAI model gear: its ops (the `compile` methods and the `deploy` stack plug-in
+of the operation container — TensorRT engine builds and on-target measurement). The deployment steps
+the host's workflow runner calls (`check_deployment`, `measure_students`, `student_eval`, `compile`)
+are khai's own, `khai.harness.cv.runner.gears.model_gear.deploy` in tao-khai.
 
-- `gear/` runs on the agent side: it may import `khai.core.cv` and the allowed `khai.harness.cv`
-  modules; never `ops`, `khai.op`, another gear package, NumPy, PyTorch, PIL, SciPy or cv2.
-- `ops/` runs in the deploy container: it may import `khai.core.cv` and `khai.op`; never `gear`,
+- `ops/` runs in the deploy container: it may import `khai.core.cv` and `khai.op`; never
   `khai.harness`, `khai_data_services` or `khai_pytorch`.
 
-`lint-imports` keeps both contracts (see `pyproject.toml`); `tests/test_import_rules.py` keeps the rest:
+`lint-imports` keeps the contract (see `pyproject.toml`); `tests/test_import_rules.py` keeps the rest:
 no TAO package anywhere, no PyTorch in `ops`, TensorRT and pycuda only through the lazy loader, never
 `pycuda.autoinit`.
 
 ```text
 khai_deploy/
-├── gear/                step builders (khai.gears "model_gear_deploy")
 ├── ops/                 plugin.py + methods/compile (khai.stacks "deploy")
 │   ├── cuda/            pycuda: the CUDA context a Job runs in
 │   └── trt/             TensorRT: lazy load, the logger into the Job's log

@@ -1,12 +1,13 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""What the package may import, beyond the gear/ops split lint-imports keeps:
+"""What the package may import, beyond what lint-imports keeps:
 
 - no file imports TAO's own packages, by an import statement or by name in a string (a lazy load): the
   deploy code KHAI ships is its own;
 - the ops never import PyTorch: the deploy image has none;
 - TensorRT and pycuda reach the ops only through the lazy loader (``khai.core.cv.loading``), never an
-  import statement, so importing the ops needs neither; the gear never names them;
+  import statement, so importing the ops needs neither (the deployment steps are khai's, and khai's
+  gear tests keep TensorRT and pycuda out of them);
 - nothing uses ``pycuda.autoinit``, which makes a context at import and leaves it current.
 """
 import ast
@@ -62,7 +63,7 @@ def test_no_file_imports_or_names_a_tao_package():
         yield from (name for name in _imported(tree) if name.startswith(TAO))
         yield from (text for text in _strings(tree) if TAO in text)
 
-    assert _offenders(("gear", "ops", "tests"), check) == []
+    assert _offenders(("ops", "tests"), check) == []
 
 
 def test_the_ops_never_import_torch():
@@ -80,19 +81,9 @@ def test_tensorrt_and_pycuda_reach_the_ops_only_through_the_lazy_loader():
     assert _offenders(("ops",), check) == []
 
 
-def test_the_gear_never_names_tensorrt_or_pycuda():
-    def check(tree):
-        yield from (name for name in _imported(tree) for library in GPU_LIBRARIES if _within(name, library))
-        yield from (
-            text for text in _strings(tree) for library in GPU_LIBRARIES if _within(text.partition(":")[0], library)
-        )
-
-    assert _offenders(("gear",), check) == []
-
-
 def test_nothing_uses_pycuda_autoinit():
     def check(tree):
         yield from (name for name in _imported(tree) if name == AUTOINIT)
         yield from (text for text in _strings(tree) if AUTOINIT in text)
 
-    assert _offenders(("gear", "ops", "tests"), check) == []
+    assert _offenders(("ops", "tests"), check) == []

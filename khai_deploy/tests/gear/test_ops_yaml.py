@@ -1,8 +1,9 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 """ops.yaml's entries check out against the code: the schema, the component ids the catalog and
-JOB_COMPONENTS know, the operation each component runs as, the request keys the builders send, and —
-when khai.op is importable — the describe tables."""
+JOB_COMPONENTS know, the operation each component runs as, the request keys the builders send (the
+deployment steps are khai's, ``khai.harness.cv.runner.gears.model_gear.deploy``), and — when khai.op
+is importable — the describe tables."""
 import ast
 import importlib.util
 import unittest
@@ -11,12 +12,13 @@ from pathlib import Path
 import pytest
 import yaml
 
-import khai_deploy.gear as gear
 from khai.core.cv.vocab import ComponentId, Operation
 from khai.harness.cv.runner.compose import JOB_COMPONENTS
+from khai.harness.cv.runner.gears import model_gear as gear
 from khai.op.container import describe
 
-OPS = yaml.safe_load((Path(gear.__file__).parents[1] / "skills" / "khai-model-gear-deploy" / "references" / "ops.yaml").read_text())["ops"]
+PACKAGE = Path(__file__).resolve().parents[2]  # khai_deploy/
+OPS = yaml.safe_load((PACKAGE / "skills" / "khai-model-gear-deploy" / "references" / "ops.yaml").read_text())["ops"]
 PATTERNS = ("analyze.<model>.<task>", "mine.<model>")
 
 
@@ -51,7 +53,7 @@ def test_every_component_runs_as_the_entry_operation():
 
 def test_the_request_keys_the_builders_send_are_inputs():
     """The keys a builder puts in the request are the entry's inputs (where a step can be laid out)."""
-    steps_source = Path(gear.__file__).parent / "steps.py"
+    steps_source = Path(gear.__file__).parent / "deploy.py"  # the model gear's deployment steps
     tree = ast.parse(steps_source.read_text())
     skips = []
     for entry in OPS:
