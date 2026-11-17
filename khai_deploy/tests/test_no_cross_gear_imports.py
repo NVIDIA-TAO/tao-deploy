@@ -22,7 +22,7 @@ def _imports(source):
 class CrossGearTests(unittest.TestCase):
     def test_no_source_or_test_imports_another_gear_package(self):
         offenders = []
-        sources = [path for folder in ("gear", "ops", "tests")
+        sources = [path for folder in ("ops", "tests")
                    for path in (ROOT / folder).rglob("*.py")]
         sources += list(ROOT.glob("*.py"))
         for source in sources:

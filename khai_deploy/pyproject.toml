@@ -5,18 +5,17 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "khai-deploy"
 version = "0.1.0.dev0"
-description = "KHAI model gear, deploy part: its gear (steps for the host's workflow runner), the TensorRT build and the on-target measurement"
+description = "KHAI model gear, deploy part: the TensorRT build and the on-target measurement (the deployment steps are khai's, khai.harness.cv.runner.gears.model_gear.deploy)"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = ["khai>=0.1.0.dev0,<0.2"]
+# khai 0.1.0.dev5 holds the deployment steps this repository no longer carries.
+dependencies = ["khai>=0.1.0.dev5,<0.2"]
 
 [project.optional-dependencies]
-gear = []
-ops = ["khai[op]>=0.1.0.dev0,<0.2"]
-dev = ["khai-deploy[gear,ops]", "pytest>=8,<10", "pytest-cov>=5,<8", "import-linter>=2.1,<3"]
+ops = ["khai[op]>=0.1.0.dev5,<0.2"]
+dev = ["khai-deploy[ops]", "pytest>=8,<10", "pytest-cov>=5,<8", "import-linter>=2.1,<3"]
 
-[project.entry-points."khai.gears"]
-model_gear_deploy = "khai_deploy.gear"
+# No ``khai.gears`` entry point: the deployment steps are built into khai's model gear.
 
 [project.entry-points."khai.stacks"]
 deploy = "khai_deploy.ops.plugin:PLUGIN"
@@ -37,18 +36,13 @@ markers = [
 root_packages = ["khai_deploy"]
 include_external_packages = true
 
-[[tool.importlinter.contracts]]
-name = "the deploy gear runs on the agent side"
-type = "forbidden"
-source_modules = ["khai_deploy.gear"]
-forbidden_modules = ["khai_deploy.ops", "khai_data_services", "khai_pytorch", "khai_automl",
-                     "numpy", "torch", "PIL", "scipy", "cv2"]
-
+# ``khai.harness`` (where the deployment steps live) cannot be named here: it is a subpackage of the
+# external ``khai`` distribution — tests/ops/test_imports.py covers that boundary by AST.
 [[tool.importlinter.contracts]]
 name = "the deploy ops run in the operation container"
 type = "forbidden"
 source_modules = ["khai_deploy.ops"]
-forbidden_modules = ["khai_deploy.gear", "khai_data_services", "khai_pytorch"]
+forbidden_modules = ["khai_data_services", "khai_pytorch"]
 
 [tool.ruff.lint]
 extend-select = ["PLC0415"]
