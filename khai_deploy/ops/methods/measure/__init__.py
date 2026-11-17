@@ -4,7 +4,7 @@
 
 Methods (one file each, registered by name):
 
-* ``trt_latency``   Time the engines: median and p95 latency, throughput, device memory.  (skeleton)
+* ``trt_latency``   Time the engines: median and p95 latency, throughput, device memory.
 * ``trt_accuracy``  Run the engines on a dataset role and score them with the task's shared evaluation.  (skeleton)
 """
 from khai_deploy.ops.methods.measure.trt_accuracy import TrtAccuracy
