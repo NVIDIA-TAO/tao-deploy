@@ -45,8 +45,9 @@ operation runtime in `khai.op`.
 Title `[KHAI-<id>][<Type>] <imperative title>`, `git commit -s`, no `Co-Authored-By`; commit locally.
 `make dev` installs `khai[op]` editable from the `tao-core` submodule `$(TAO_CORE)` (default
 `../tao-core`, its `khai/` folder is the `khai` project) plus this project editable; `make test`
-runs pytest; `make lint` runs lint-imports; `make image` builds the container from the `dist/`
-wheels (needs Docker).
+runs pytest; `make lint` runs lint-imports; `make wheels` builds the wheels in place, from the checkout
+(with uv, or `python3.12` and pip when uv is missing); `make image` builds the container from the `dist/`
+wheels and fails unless every module imports in it (`make image-check` checks an image alone; needs Docker).
 
 On the deploy base image (`BASE_IMAGE`, default `nvcr.io/nvidia/tensorrt:26.03-py3`): `make image-dev` makes
 `.venv-image` once (the base's Python and TensorRT, editable `khai[op]` and this project, pycuda built by
