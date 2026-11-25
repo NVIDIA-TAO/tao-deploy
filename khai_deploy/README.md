@@ -26,11 +26,12 @@ tao-core is this repository's `tao-core` submodule, pinned to khai/tao-khai (`TA
 `../tao-core`): run `git submodule update --init tao-core` in a fresh clone.
 
 ```bash
-make dev      # editable khai[op] from $(TAO_CORE) plus this project
-make test     # pytest
-make lint     # lint-imports
-make wheels   # build dist/*.whl for the image (this repo, khai)
-make image    # docker build khai-deploy:dev from the wheels (needs Docker)
+make dev          # editable khai[op] from $(TAO_CORE) plus this project
+make test         # pytest
+make lint         # lint-imports
+make wheels       # build dist/*.whl in place (this repo, khai), with uv or else python3.12 and pip
+make image        # docker build khai-deploy:dev from the wheels, then image-check it (needs Docker)
+make image-check  # every module of the image must import in it (KHAI_DEPLOY_IMAGE, default khai-deploy:dev)
 
 # on the deploy base image (TensorRT 10.16, CUDA 13.2, Python 3.12), sources mounted:
 make image-dev    # once: .venv-image with editable khai[op], this project and pycuda
