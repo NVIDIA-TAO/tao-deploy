@@ -17,7 +17,7 @@ LABEL ai.nvidia.khai.container-contract="${KHAI_CONTAINER_CONTRACT}" \
 
 WORKDIR /opt/khai
 COPY dist/*.whl /wheels/
-RUN pip install --no-cache-dir --find-links /wheels "khai-deploy[ops]"
+RUN pip install --no-cache-dir --find-links /wheels "khai-deploy[ops,cuda]"
 
 ENV KHAI_STACK=deploy
 
