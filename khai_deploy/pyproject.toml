@@ -13,6 +13,7 @@ dependencies = ["khai>=0.1.0.dev5,<0.2"]
 
 [project.optional-dependencies]
 ops = ["khai[op]>=0.1.0.dev5,<0.2"]
+cuda = ["pycuda==2026.1"]
 dev = ["khai-deploy[ops]", "pytest>=8,<10", "pytest-cov>=5,<8", "import-linter>=2.1,<3"]
 
 # No ``khai.gears`` entry point: the deployment steps are built into khai's model gear.

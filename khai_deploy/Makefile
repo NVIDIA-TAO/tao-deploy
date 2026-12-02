@@ -43,7 +43,6 @@ BASE_IMAGE ?= nvcr.io/nvidia/tensorrt:26.03-py3
 # (nvidia-ctk runtime configure --runtime=docker); with CDI only, GPUS='--device nvidia.com/gpu=all'.
 GPUS ?= --gpus all
 IMAGE_VENV = .venv-image
-PYCUDA = pycuda==2026.1
 # Test-only tools of image-dev, at TAO's pins (docker/requirements-dev.txt): onnx builds the gpu tests' tiny graphs.
 # NumPy stays the base image's (pinned to its version), as in the deploy image.
 IMAGE_TEST_TOOLS = onnx==1.21.0
@@ -93,7 +92,7 @@ image-check:
 image-dev:
 	@test -d $(KHAI) || { echo 'TAO_CORE has no khai/ folder (default ../tao-core): run git submodule update --init tao-core'; exit 1; }
 	$(IN_IMAGE) bash -c 'python3 -m venv --without-pip --system-site-packages $(IMAGE_VENV) && \
-		$(IMAGE_VENV)/bin/python -m pip install -q -e "/khai[op]" -e ".[dev]" "$(PYCUDA)" $(IMAGE_TEST_TOOLS) \
+		$(IMAGE_VENV)/bin/python -m pip install -q -e "/khai[op]" -e ".[dev,cuda]" $(IMAGE_TEST_TOOLS) \
 		"numpy==$$(python3 -c '"'"'import numpy; print(numpy.__version__)'"'"')"'
 
 image-shell: TTY = -it
