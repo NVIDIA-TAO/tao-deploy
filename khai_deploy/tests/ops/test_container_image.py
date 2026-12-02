@@ -23,6 +23,15 @@ pytestmark = [pytest.mark.integration, pytest.mark.docker,
               pytest.mark.skipif(not _has_docker(), reason="no Docker daemon or the image is not built")]
 
 
+def test_the_deploy_image_includes_the_cuda_driver_binding():
+    # This checks the wheel even on builders without a GPU driver mounted in the container.
+    subprocess.run(
+        ["docker", "run", "--rm", "--entrypoint", "python3", IMAGE, "-c",
+         "from importlib.metadata import version; print(version('pycuda'))"],
+        check=True, capture_output=True, text=True,
+    )
+
+
 def test_the_image_describes_the_deploy_stack_as_a_nonroot_user_with_its_mounts():
     run = subprocess.run(["docker", "run", "--rm", IMAGE, "describe"], check=True, capture_output=True, text=True)
     document = json.loads(run.stdout)

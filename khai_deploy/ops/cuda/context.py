@@ -31,7 +31,7 @@ def driver() -> ModuleType:
     if module is None:
         raise CapabilityError(
             ErrorCode.NOT_AVAILABLE.value,
-            "pycuda is not installed here: the deploy ops run CUDA through pycuda (khai-deploy[ops])",
+            "install khai-deploy[ops,cuda] to run the deploy ops with PyCUDA",
         )
     return module
 

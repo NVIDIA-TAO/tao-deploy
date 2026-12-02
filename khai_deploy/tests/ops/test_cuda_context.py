@@ -107,7 +107,7 @@ def test_no_driver_or_device_is_not_available(fake, kwargs, device, message):
 
 def test_a_missing_pycuda_is_not_available(monkeypatch):
     monkeypatch.setattr(cuda_context_module, "optional_module", lambda name: None)
-    with pytest.raises(CapabilityError, match="pycuda is not installed") as raised:
+    with pytest.raises(CapabilityError, match=r"install khai-deploy\[ops,cuda\]") as raised:
         cuda_context_module.driver()
     assert raised.value.code == "not_available"
 
