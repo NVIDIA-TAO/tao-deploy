@@ -1,4 +1,4 @@
-# AGENTS.md — khai_deploy (GitLab khai/tao-deploy)
+# AGENTS.md — khai_deploy (GitHub NVIDIA-TAO/tao-deploy)
 
 ## Repository responsibility
 
