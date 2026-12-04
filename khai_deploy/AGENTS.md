@@ -54,3 +54,8 @@ On the deploy base image (`BASE_IMAGE`, default `nvcr.io/nvidia/tensorrt:26.03-p
 the base's nvcc); `make image-test` runs pytest there, the `gpu` tests included; `make image-shell` opens
 a shell. `GPUS` (default `--gpus all`, which needs Docker's nvidia runtime) can be
 `--device nvidia.com/gpu=all` where only CDI is set up.
+
+## Licences
+
+- Every `.py` and `.sh` file starts with the SPDX header (`# SPDX-FileCopyrightText: Copyright (c) <year> NVIDIA CORPORATION & AFFILIATES. All rights reserved.` and `# SPDX-License-Identifier: Apache-2.0`), after any shebang. Files with their own third-party or full-text licence header keep it.
+- Add a third-party dependency only if it is under Apache-2.0, MIT or BSD; ask before adding one under any other licence.
