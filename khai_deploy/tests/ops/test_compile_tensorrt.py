@@ -6,7 +6,10 @@ Without a GPU: the request is refused typed before any build (outside a Job, an 
 deployment precision unlike the export's, a deployment batch the engine cannot take). On the GPU (``make
 image-test``): a compile Job run the way ``khai-op run`` runs it, under ``KHAI_STACK=deploy``, builds an engine and
 an ``engine.json`` per graph of a tiny export, carries the timing cache from one graph to the next and keeps it; a
-later build reuses it; an export at another precision builds at the export's when ``strict_precision`` is off.
+later build reuses it; an export at another precision builds at the export's when ``strict_precision`` is off; a
+graph with a plugin node builds with its plugin library (engine.json and the result name it, the plugin layer is
+counted and runs) and the auxiliary streams asked for; a plugin library whose plugin another library of the set or
+of an earlier build registers is refused. A plugin library not staged is refused before the GPU.
 """
 import json
 
@@ -90,6 +93,15 @@ def test_a_deployment_batch_the_engine_cannot_take_is_refused(job, export, batch
     assert raised.value.code == "invalid_arguments"
 
 
+def test_a_plugin_library_not_staged_is_refused_before_the_gpu(job):
+    stage, context, jobs = job
+    exported = stage(_fake(jobs))
+    library = {"uri": "file://" + "7" * 64, "sha256": "7" * 64, "schema": "trt-plugin-library"}
+    with pytest.raises(KhaiError, match="plugin library 777777777777 is not staged") as raised:
+        _method().run(_request(exported, plugins=[library]), context)
+    assert raised.value.code == "invalid_arguments"
+
+
 def test_an_unknown_graph_is_refused_before_any_build(job):
     stage, context, jobs = job
     with pytest.raises(KhaiError, match="no graph vision") as raised:
@@ -166,3 +178,49 @@ def test_a_later_build_reuses_the_kept_timing_cache_and_strict_precision_off_bui
     unkept, artifacts = build(_method(timing_cache=False))
     assert unkept["timing_cache"] is None
     assert artifacts.read_json(unkept["engines"][0]["metadata"])["timing_cache"] is None
+
+
+def _plugin_export(jobs, graphs):
+    """An Export of the KhaiScale plugin graph (FP16, ``x`` -> 2 * x)."""
+    graph = graphs.plugin()
+    return jobs.Export({graph.name: graph.read_bytes()}, [
+        ("scale", graph.name, (), [jobs.tensor("x", "float16", ["batch", 16])],
+         [jobs.tensor("y", "float16", ["batch", 16])]),
+    ], jobs.FP16)
+
+
+@pytest.mark.gpu
+def test_a_graph_with_a_plugin_node_builds_with_its_library_and_the_aux_streams_asked(graphs, jobs, engine_run,
+                                                                                      plugin_library, tmp_path):
+    export, content = _plugin_export(jobs, graphs), plugin_library.read_bytes()
+    libraries = {"library": content, "copy": content + b"\0another build"}  # same plugin, another digest
+    runs = iter(range(4))
+
+    def build(method, *names):
+        """One compile in a Job of its own, with the plugin libraries ``names``; its result, artifacts and refs."""
+        folder = tmp_path / f"job_{next(runs)}"
+        context = JobContext(JobArtifacts(folder / "inputs", folder / "outputs"), folder / "workspace")
+        context.workspace.mkdir(parents=True)
+        references = [jobs.put(folder / "inputs", libraries[name], "trt-plugin-library") for name in names]
+        exported = export.stage(folder / "inputs")
+        return method.run(_request(exported, plugins=references), context), context.artifacts, references
+
+    with pytest.raises(KhaiError, match=r"KhaiScale v1 \(already registered by plugin library") as raised:
+        build(_method(), "library", "copy")  # refused before either is loaded
+    assert raised.value.code == "invalid_arguments"
+
+    result, artifacts, (library,) = build(_method(max_aux_streams=0), "library")
+    compiled = Compiled.parse(result)
+    assert [reference.to_json() for reference in compiled.plugins] == [library]
+    document = parse_engine_metadata(artifacts.read_json(result["engines"][0]["metadata"]))
+    assert [(entry.sha256, [plugin.name for plugin in entry.plugins]) for entry in document.plugins] == \
+        [(library["sha256"], ["KhaiScale"])]
+    assert document.layers.plugins == {"KhaiScale": 1} and document.build.max_aux_streams == 0
+    x = np.random.default_rng(5).standard_normal((3, 16)).astype(np.float16)
+    serialized = artifacts.path(result["engines"][0]["engine"]).read_bytes()
+    np.testing.assert_allclose(engine_run(serialized, {"x": x})["y"], 2 * x, rtol=1e-3)
+
+    unlimited, artifacts, _ = build(_method(), "library")  # loaded already: reused
+    assert artifacts.read_json(unlimited["engines"][0]["metadata"])["build"].get("max_aux_streams") is None
+    with pytest.raises(KhaiError, match=r"already registered by plugin library [0-9a-f]{12}, loaded earlier"):
+        build(_method(), "copy")

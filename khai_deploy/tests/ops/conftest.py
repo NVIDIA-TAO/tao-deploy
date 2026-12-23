@@ -2,14 +2,17 @@
 # SPDX-License-Identifier: Apache-2.0
 """GPU test support for the deploy ops: tiny ONNX graphs made with ``onnx.helper`` (no PyTorch), shaped like the
 exports (a dynamic ``batch`` axis; FP32 with external data, FP16 with a uint8 image input, INT8 Q/DQ; one static
-graph), and a minimal engine run that checks an engine's numbers against NumPy. ``gpu`` marks the tests that need
-them; they skip without onnx, pycuda, TensorRT or a CUDA device (run them with ``make image-test``).
+graph; one KhaiScale plugin node), a minimal engine run that checks an engine's numbers against NumPy, and the
+KhaiScale plugin library built with nvcc for the GPU's SM (``data/khai_scale_plugin.cu``). ``gpu`` marks the tests
+that need them; they skip without onnx, pycuda, TensorRT or a CUDA device (run them with ``make image-test``).
 
 Job support (``fixture: jobs``): an export staged by digest into a Job's inputs the way the host stages it, and a
 Job run the way ``khai-op run`` runs it, under ``KHAI_STACK=deploy``."""
 import hashlib
 import json
 import os
+import shutil
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -132,6 +135,38 @@ def two_dynamic_axes_graph(path: Path) -> Path:
                         [helper.make_tensor_value_info("y", f32, ["batch", "length"])], [], "dynamic"), path)
 
 
+def plugin_graph(path: Path) -> Path:
+    """``x`` float16 [batch, 16] -> KhaiScale (the test plugin, y = 2 * x) -> ``y`` float16 [batch, 16]."""
+    onnx = optional_module("onnx")
+    helper, f16 = onnx.helper, onnx.TensorProto.FLOAT16
+    graph = helper.make_graph([helper.make_node("KhaiScale", ["x"], ["y"], domain=PLUGIN_DOMAIN)], "plugin",
+                              [helper.make_tensor_value_info("x", f16, ["batch", 16])],
+                              [helper.make_tensor_value_info("y", f16, ["batch", 16])])
+    model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17), helper.make_opsetid(PLUGIN_DOMAIN, 1)],
+                              ir_version=8)
+    return _save(model, path)
+
+
+PLUGIN_DOMAIN = "trt.plugins"
+PLUGIN_SOURCE = Path(__file__).parent / "data" / "khai_scale_plugin.cu"
+
+
+def build_plugin_library(folder: Path) -> Path:
+    """The KhaiScale plugin library, built with nvcc for the GPU's SM against TensorRT's headers."""
+    nvcc = shutil.which("nvcc")
+    headers = next((path.parent for root in ("/usr/include", "/usr/local/include", "/usr/local/cuda/include")
+                    for path in Path(root).rglob("NvInfer.h")), None) if nvcc else None
+    if nvcc is None or headers is None:
+        pytest.skip("needs nvcc and TensorRT's headers to build the test plugin (make image-test)")
+    with cuda_context(0) as context:
+        sm = context.compute_capability.replace(".", "")
+    library = folder / "libkhai_scale.so"
+    subprocess.run([nvcc, "-std=c++17", "-O2", "-diag-suppress", "997", f"-arch=sm_{sm}", "-shared",
+                    "-Xcompiler", "-fPIC", "--cudart=static", f"-I{headers}", str(PLUGIN_SOURCE), "-lnvinfer",
+                    "-o", str(library)], check=True, capture_output=True)
+    return library
+
+
 def run_engine(serialized: bytes, inputs: dict) -> dict:
     """Run a serialized engine once on ``inputs`` (NumPy arrays by tensor name) inside a CUDA context; its outputs.
     Test support only: the deploy ops' own engine runner is ``trt.engine``."""
@@ -194,6 +229,9 @@ class Graphs:
     def two_dynamic_axes(self) -> Path:
         return two_dynamic_axes_graph(self.folder / "dynamic.onnx")
 
+    def plugin(self) -> Path:
+        return plugin_graph(self.folder / "plugin.onnx")
+
 
 @pytest.fixture
 def graphs(tmp_path):
@@ -203,6 +241,14 @@ def graphs(tmp_path):
     folder = tmp_path / "graphs"
     folder.mkdir()
     return Graphs(folder)
+
+
+@pytest.fixture(scope="session")
+def plugin_library(tmp_path_factory):
+    """The KhaiScale plugin library (built once per session; skips without a GPU, nvcc or TensorRT's headers)."""
+    if not GPU:
+        pytest.skip("needs onnx, pycuda, TensorRT and a CUDA device (make image-test)")
+    return build_plugin_library(tmp_path_factory.mktemp("plugin"))
 
 
 @pytest.fixture

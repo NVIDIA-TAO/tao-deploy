@@ -5,8 +5,9 @@ weights) decide every layer's precision, so no precision flag, calibrator or per
 
 The graph is parsed from its file, so external data beside it is read in place. A dynamic batch axis (the first axis
 of an input, ``-1`` in the network) gets one optimization profile from the batch range; any other dynamic axis is
-refused. The build records detailed layer information (for ``trt.inspect``), uses the given timing cache when it
-matches this GPU and TensorRT (else a fresh one) and returns the cache after the build. Run inside a CUDA context
+refused. The build records detailed layer information (for ``trt.inspect``), limits the auxiliary streams when asked,
+uses the given timing cache when it matches this GPU and TensorRT (else a fresh one) and returns the cache after the
+build. Plugin nodes need their libraries loaded first (``trt.plugins``). Run inside a CUDA context
 (``ops.cuda.context``).
 """
 import logging
@@ -28,8 +29,9 @@ MIB = 1 << 20
 @dataclass(frozen=True)
 class BuildOptions:
     """How to build: the builder workspace, the optimization level, the hardware compatibility, the batch range
-    (``min``, ``opt``, ``max``) of a dynamic batch axis, an earlier timing cache to reuse (None: start empty) and
-    whether to return the cache after the build.
+    (``min``, ``opt``, ``max``) of a dynamic batch axis, an earlier timing cache to reuse (None: start empty),
+    whether to return the cache after the build and the auxiliary streams the engine may use (0: every layer on the
+    main stream; None: TensorRT decides).
     """
 
     workspace_mb: int
@@ -38,6 +40,7 @@ class BuildOptions:
     batch: Sequence[int]
     timing_cache: Optional[bytes] = None
     keep_timing_cache: bool = True
+    max_aux_streams: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -71,6 +74,8 @@ def build_engine(onnx: Path, options: BuildOptions) -> BuiltEngine:
     config.set_memory_pool_limit(trt.MemoryPoolType.WORKSPACE, options.workspace_mb * MIB)
     config.builder_optimization_level = options.optimization_level
     config.profiling_verbosity = trt.ProfilingVerbosity.DETAILED
+    if options.max_aux_streams is not None:
+        config.max_aux_streams = options.max_aux_streams
     _hardware_compatibility(trt, config, options.hardware_compatibility)
     profile = _batch_profile(builder, network, options.batch, onnx.name)
     if profile is not None:

@@ -4,9 +4,10 @@
 ``Compiled``).
 
 The export is checked and laid out in the Job's workspace (``ops.exported``); every graph is built strongly typed
-(``ops.trt.builder``) on the Job's GPU, so the export's precision is the engine's. Each engine is written with its
-``engine.json`` (``ops.metadata``); the timing cache is carried from one graph's build to the next and, when kept,
-written after the last one for a later build to reuse.
+(``ops.trt.builder``) on the Job's GPU, so the export's precision is the engine's. The request's plugin libraries are
+checked (no plugin registered twice) and loaded before the first build (``ops.trt.plugins``), and every engine's
+``engine.json`` (``ops.metadata``) records them; the result names them as the request gave them. The timing cache is
+carried from one graph's build to the next and, when kept, written after the last one for a later build to reuse.
 
 Before any build, the request is checked against what an engine can be: TensorRT only (``not_implemented`` for
 another runtime); the deployment precision is the export's (``invalid_arguments`` with ``strict_precision``, a
@@ -15,7 +16,7 @@ export's batch otherwise).
 """
 import hashlib
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from io import BytesIO
 from typing import Any, Optional
 
@@ -34,6 +35,7 @@ from khai_deploy.ops.methods.compile.base import CompileMethod
 from khai_deploy.ops.trt import runtime
 from khai_deploy.ops.trt.builder import BuildOptions, BuiltEngine, build_engine
 from khai_deploy.ops.trt.inspect import io_tensors, layer_counts
+from khai_deploy.ops.trt.plugins import PluginLibrary, load_plugin_libraries
 
 LOG = logging.getLogger(__name__)
 DEVICE = 0  # the Job's GPU: the first the container sees
@@ -51,7 +53,9 @@ class TensorRT(CompileMethod):
         Job, with the checkpoint the export came from, its precision, the GPU it was built on and the timing cache.
 
         ``invalid_arguments`` outside a Job, for an invalid request, an export that does not check out
-        (``ops.exported``), a deployment precision or batch the engine cannot have, or a graph TensorRT refuses;
+        (``ops.exported``), a deployment precision or batch the engine cannot have, a plugin library that is not
+        staged, cannot be loaded, registers no plugin or one another library registers (``ops.trt.plugins``), or a
+        graph TensorRT refuses;
         ``not_implemented`` for a runtime other than TensorRT; ``not_available`` without a GPU, pycuda or TensorRT;
         ``op_failed`` when a build fails.
         """
@@ -72,13 +76,16 @@ class TensorRT(CompileMethod):
         for graph in graphs:
             self._check_batch(staged.metadata, graph, deployment.batch)
         cache = self._earlier_cache(request.get("timing_cache"), context)
+        libraries = self._plugin_libraries(request.get("plugins") or [], context)
         engines, built_seconds = [], 0.0
         with cuda_context(DEVICE) as device:
             hardware = hardware_profile(device)
             self._check_platform(hardware)
+            plugins = load_plugin_libraries(libraries)
             for graph in graphs:
                 built = build_engine(staged.graph_file(graph), self._options(cache))
-                engines.append(self._store(graph, built, staged, precision, hardware, request["model"], context))
+                engines.append(self._store(graph, built, staged, precision, hardware, plugins, request["model"],
+                                           context))
                 cache = built.timing_cache or cache
                 built_seconds += built.seconds
         kept = self.params["timing_cache"] and cache is not None
@@ -89,6 +96,7 @@ class TensorRT(CompileMethod):
             "precision": precision,
             "hardware": hardware,
             "timing_cache": context.artifacts.put_stream(BytesIO(cache), ArtifactSchema.TIMING_CACHE) if kept else None,
+            "plugins": [dict(reference) for reference in request.get("plugins") or []],
             "provenance": {"method": f"compile.{self.name}", "tensorrt": runtime.version(), "export": staged.digest,
                            "graphs": [graph.name for graph in graphs], "build_seconds": round(built_seconds, 3),
                            "params": dict(self.params)},
@@ -137,6 +145,22 @@ class TensorRT(CompileMethod):
         except ValueError as error:
             raise ValidationError(ErrorCode.CHECKSUM_MISMATCH.value, f"timing cache: {error}") from None
 
+    def _plugin_libraries(self, references: Sequence[Mapping[str, str]], context: Any) -> list[PluginLibrary]:
+        """Where the Job holds each plugin library of the request; ``invalid_arguments`` for one not staged,
+        ``checksum_mismatch`` for one whose bytes are not its digest.
+        """
+        libraries = []
+        for reference in references:
+            try:
+                path = context.artifacts.path(reference)
+            except FileNotFoundError:
+                raise ValidationError(ErrorCode.INVALID_ARGUMENTS.value,
+                                      f"plugin library {reference['sha256'][:12]} is not staged for this Job") from None
+            except ValueError as error:
+                raise ValidationError(ErrorCode.CHECKSUM_MISMATCH.value, f"plugin library: {error}") from None
+            libraries.append(PluginLibrary(sha256=reference["sha256"], path=path))
+        return libraries
+
     def _check_platform(self, hardware: Mapping[str, Any]) -> None:
         """A Jetson builds for its own GPU only: ``invalid_arguments`` for another hardware compatibility."""
         level = self.params["hardware_compatibility"]
@@ -151,10 +175,12 @@ class TensorRT(CompileMethod):
                             optimization_level=self.params["optimization_level"],
                             hardware_compatibility=self.params["hardware_compatibility"],
                             batch=(batch["min"], batch["opt"], batch["max"]),
-                            timing_cache=cache, keep_timing_cache=self.params["timing_cache"])
+                            timing_cache=cache, keep_timing_cache=self.params["timing_cache"],
+                            max_aux_streams=self.params.get("max_aux_streams"))
 
     def _store(self, graph: Graph, built: BuiltEngine, staged: StagedExport, precision: str,
-               hardware: Mapping[str, Any], model: str, context: Any) -> dict[str, Any]:
+               hardware: Mapping[str, Any], plugins: Sequence[Mapping[str, Any]], model: str,
+               context: Any) -> dict[str, Any]:
         """Write ``graph``'s engine and its ``engine.json`` into the Job; the ``CompiledEngine`` naming both."""
         engine_ref = context.artifacts.put_stream(BytesIO(built.serialized), ArtifactSchema.TRT_ENGINE)
         engine = runtime.tensorrt().Runtime(runtime.logger()).deserialize_cuda_engine(built.serialized)
@@ -167,6 +193,11 @@ class TensorRT(CompileMethod):
         cache = None
         if built.timing_cache is not None:
             cache = {"sha256": hashlib.sha256(built.timing_cache).hexdigest(), "reused": built.cache_reused}
+        build = {"strongly_typed": True, "optimization_level": self.params["optimization_level"],
+                 "hardware_compatibility": self.params["hardware_compatibility"],
+                 "workspace_mb": self.params["workspace_mb"]}
+        if self.params.get("max_aux_streams") is not None:
+            build["max_aux_streams"] = self.params["max_aux_streams"]
         document = engine_metadata(
             model=model,
             engine={"path": graph.name + ENGINE_SUFFIX, "sha256": engine_ref["sha256"],
@@ -175,12 +206,11 @@ class TensorRT(CompileMethod):
                     "checkpoint": staged.metadata.source},
             precision=precision,
             hardware=hardware,
-            build={"strongly_typed": True, "optimization_level": self.params["optimization_level"],
-                   "hardware_compatibility": self.params["hardware_compatibility"],
-                   "workspace_mb": self.params["workspace_mb"]},
+            build=build,
             io=engine_io(graph, tensors), layers=layers, timing_cache=cache, build_seconds=built.seconds,
-            producer=producer(runtime.version()),
+            producer=producer(runtime.version()), plugins=plugins,
         )
         metadata_ref = context.artifacts.put_json(document, ArtifactSchema.ENGINE_METADATA)
-        LOG.info("engine %s: %s, %d layers %s", graph.name, precision, layers["total"], layers["by_precision"])
+        LOG.info("engine %s: %s, %d layers %s%s", graph.name, precision, layers["total"], layers["by_precision"],
+                 f", plugin layers {layers['plugins']}" if layers.get("plugins") else "")
         return {"graph": graph.name, "engine": engine_ref, "metadata": metadata_ref}

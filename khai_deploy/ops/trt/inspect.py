@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""What a built engine is: its inputs and outputs (name, element type, shape, the profile of a dynamic input) and
-its layers by the precision of their first output, from TensorRT's engine inspector (the engine is built with
-detailed profiling verbosity, ``trt.builder``).
+"""What a built engine is: its inputs and outputs (name, element type, shape, the profile of a dynamic input), its
+layers by the precision of their first output and its plugin layers by plugin type, from TensorRT's engine inspector
+(the engine is built with detailed profiling verbosity, ``trt.builder``).
 """
 import json
 from dataclasses import dataclass
@@ -62,15 +62,23 @@ def io_tensors(engine: Any) -> list[EngineTensorInfo]:
 
 def layer_counts(engine: Any) -> dict[str, Any]:
     """``{"total": n, "by_precision": {key: n}}`` over the engine's layers, by their first output's precision
-    (``other`` for a layer without one or with a precision not named in ``LAYER_PRECISIONS``).
+    (``other`` for a layer without one or with a precision not named in ``LAYER_PRECISIONS``), and, when the engine
+    has plugin layers, ``"plugins": {plugin type: n}`` (a layer's ``PluginType``).
     """
     trt = runtime.tensorrt()
     information = json.loads(engine.create_engine_inspector().get_engine_information(trt.LayerInformationFormat.JSON))
     counts: dict[str, int] = {}
+    plugins: dict[str, int] = {}
     for layer in information.get("Layers", []):
         key = _precision(layer)
         counts[key] = counts.get(key, 0) + 1
-    return {"total": sum(counts.values()), "by_precision": dict(sorted(counts.items()))}
+        plugin = layer.get("PluginType") if isinstance(layer, dict) else None
+        if plugin:
+            plugins[plugin] = plugins.get(plugin, 0) + 1
+    result: dict[str, Any] = {"total": sum(counts.values()), "by_precision": dict(sorted(counts.items()))}
+    if plugins:
+        result["plugins"] = dict(sorted(plugins.items()))
+    return result
 
 
 def device_memory_bytes(engine: Any) -> int:

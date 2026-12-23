@@ -57,9 +57,11 @@ def engine_metadata(
     timing_cache: Optional[Mapping[str, Any]],
     build_seconds: float,
     producer: Mapping[str, Any],
+    plugins: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
     """``engine.json`` as JSON data, checked against ``EngineMetadata`` (``op_failed`` if the build produced an
-    inconsistent document: a bug, not a user error).
+    inconsistent document: a bug, not a user error); ``plugins`` (the plugin libraries the engine needs, when any)
+    are written only when given.
     """
     document = {
         "schema": ENGINE_SCHEMA,
@@ -75,6 +77,8 @@ def engine_metadata(
         "build_seconds": round(build_seconds, 3),
         "producer": dict(producer),
     }
+    if plugins:
+        document["plugins"] = [dict(library) for library in plugins]
     try:
         EngineMetadata.check(document, "engine.json")
     except ValueError as error:
