@@ -4,7 +4,8 @@
 
 Methods (one file each, registered by name):
 
-* ``tensorrt``  Build a TensorRT engine for the deployment precision and batch.  (skeleton)
+* ``tensorrt``  Build a TensorRT engine per exported graph for the deployment precision and batch
+  (``plan``: what a request builds; ``metadata``: the ``engine.json`` of a built engine).
 
 Planned, add one file each when needed:
 

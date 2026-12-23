@@ -1,186 +1,224 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""Build a TensorRT engine from each graph of an export, for the deployment target (``CompileRequest`` ->
-``Compiled``).
+"""Build a TensorRT engine per exported graph for the deployment precision and batch.
 
-The export is checked and laid out in the Job's workspace (``ops.exported``); every graph is built strongly typed
-(``ops.trt.builder``) on the Job's GPU, so the export's precision is the engine's. Each engine is written with its
-``engine.json`` (``ops.metadata``); the timing cache is carried from one graph's build to the next and, when kept,
-written after the last one for a later build to reuse.
-
-Before any build, the request is checked against what an engine can be: TensorRT only (``not_implemented`` for
-another runtime); the deployment precision is the export's (``invalid_arguments`` with ``strict_precision``, a
-warning without); the deployment batch is one the engine takes (in the batch range of a dynamic batch axis, the
-export's batch otherwise).
+The request is a ``CompileRequest`` (``khai_deploy.contracts``): the exported model (``export.json``
+and every file it lists, as the model stack's ``export`` stored them) and the deployment target. The method
+settles what to build (``plan``), builds each graph with ``trtexec`` (``ops.trt.trtexec``) in the Job's
+workspace, loads every engine with this worker's TensorRT, writes its ``engine.json`` (``metadata``) and
+returns the ``Compiled`` result: the engines, their metadata, the worker's hardware profile and the timing
+cache for the next build. Nothing of the model stack is imported: ``export.json`` is the whole interface.
 """
-import hashlib
-import logging
+import shutil
+import time
 from collections.abc import Mapping
-from io import BytesIO
-from typing import Any, Optional
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, ClassVar
 
-from khai.core.cv.schema.components import Compiled, CompileRequest
-from khai.core.cv.schema.deploy import GpuPlatform, HardwareCompatibility, engine_precision
-from khai.core.cv.schema.export import ExportMetadata, Graph
-from khai.core.cv.vocab import ArtifactSchema, ErrorCode, Hook, Method, Runtime
-from khai.core.errors import CapabilityError, KhaiError, ValidationError
-from khai.op.documents import SCHEMA_VERSION
-from khai.op.registry import register
+from khai.core.cv.api import (
+    ArtifactSchema,
+    ErrorCode,
+    Hook,
+    KhaiError,
+    ValidationError,
+    file_sha256,
+    read_export,
+)
+from khai.op.api import Update, current, register
+
+from khai_deploy.contracts import Compiled, CompileRequest, GpuPlatform
+from khai_deploy.engine import HardwareCompatibility
+from khai_deploy.ops.cuda import hardware
 from khai_deploy.ops.cuda.context import cuda_context
-from khai_deploy.ops.exported import StagedExport, batch_axis, select_graphs, stage_export
-from khai_deploy.ops.hardware import hardware_profile
-from khai_deploy.ops.metadata import engine_io, engine_metadata, producer
+from khai_deploy.ops.methods.compile import params
 from khai_deploy.ops.methods.compile.base import CompileMethod
-from khai_deploy.ops.trt import runtime
-from khai_deploy.ops.trt.builder import BuildOptions, BuiltEngine, build_engine
-from khai_deploy.ops.trt.inspect import io_tensors, layer_counts
+from khai_deploy.ops.methods.compile.metadata import (
+    BuildRecord,
+    BuiltEngine,
+    EngineFacts,
+    engine_metadata,
+)
+from khai_deploy.ops.methods.compile.plan import DEVICE, CompilePlan, compile_plan
+from khai_deploy.ops.trt import engine as engines
+from khai_deploy.ops.trt import runtime, trtexec
+from khai_deploy.ops.trt.trtexec import EngineBuild, EngineFiles
 
-LOG = logging.getLogger(__name__)
-DEVICE = 0  # the Job's GPU: the first the container sees
-ENGINE_SUFFIX = ".engine"
+EXPORT_DIRECTORY = "export"            # the export's files, under their export.json paths, in the workspace
+ENGINE_SUFFIX = ".engine"              # <graph>.engine
+TIMING_CACHE = "timing.cache"
+TOOL_LOG = "trtexec.log"
 
 
-@register(Method.TENSORRT)
+@dataclass(frozen=True)
+class _Compilation:
+    """One compile Job: its request, its context (artifacts and workspace) and its plan."""
+
+    request: Mapping[str, Any]
+    context: Any
+    plan: CompilePlan
+
+    @property
+    def workspace(self) -> Path:
+        """The Job's workspace."""
+        return self.context.workspace
+
+    @property
+    def timing_cache(self) -> Path | None:
+        """The timing cache file every build of the Job shares; ``None`` when the params keep none."""
+        return self.workspace / TIMING_CACHE if self.plan.timing_cache else None
+
+    def stage(self, graph: Mapping[str, Any]) -> Path:
+        """Copy ``graph``'s ONNX file and external data from the Job's artifacts into the workspace under their
+        ``export.json`` paths (the graph names its external data by file name, and TensorRT's parser reads
+        regular files beside the graph); the ONNX file. ``invalid_settings`` when the request's files hold no
+        object of a listed digest.
+        """
+        stored = {reference["sha256"]: reference for reference in self.request["exported"]["files"]}
+        for entry in (graph["file"], *graph["external_data"]):
+            if entry["sha256"] not in stored:
+                raise ValidationError(ErrorCode.INVALID_SETTINGS.value,
+                                      f"The export's files do not hold {entry['path']} ({entry['sha256']}), "
+                                      "which export.json lists")
+            target = self.workspace / EXPORT_DIRECTORY / entry["path"]
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(self.context.artifacts.path(stored[entry["sha256"]]), target)
+        return self.workspace / EXPORT_DIRECTORY / graph["file"]["path"]
+
+    def stage_plugins(self) -> tuple[Path, ...]:
+        """The plugin libraries the export ships, staged like the graph files: each plugin's ``sidecar`` names
+        a ``sidecars`` entry whose digest must be among the request's files (``invalid_settings`` when not).
+        """
+        stored = {reference["sha256"]: reference for reference in self.request["exported"]["files"]}
+        sidecars = {entry["path"]: entry for entry in self.plan.export["sidecars"]}
+        staged = []
+        for plugin in self.plan.plugins:
+            entry = sidecars.get(plugin["sidecar"])
+            if entry is None or entry["sha256"] not in stored:
+                raise ValidationError(ErrorCode.INVALID_SETTINGS.value,
+                                      f"The export's plugin {plugin['name']} names sidecar "
+                                      f"{plugin['sidecar']}, which its files do not hold")
+            target = self.workspace / EXPORT_DIRECTORY / entry["path"]
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(self.context.artifacts.path(stored[entry["sha256"]]), target)
+            staged.append(target)
+        return tuple(staged)
+
+    def seed_timing_cache(self) -> None:
+        """Start the Job's timing cache from the request's, when the params keep one and the request gives one."""
+        given = self.request.get("timing_cache")
+        if self.timing_cache is not None and given is not None:
+            shutil.copyfile(self.context.artifacts.path(given), self.timing_cache)
+
+    def build(self, graph: Mapping[str, Any], executable: str, plugins: tuple[Path, ...]) -> BuiltEngine:
+        """Build ``graph``'s engine with ``executable``; ``KhaiError`` (``op_failed``) when the tool fails or ends
+        without a non-empty engine, with its last lines.
+        """
+        target, log = self.workspace / (graph["name"] + ENGINE_SUFFIX), self.workspace / TOOL_LOG
+        cache = self.timing_cache
+        reused = cache is not None and cache.is_file()
+        files = EngineFiles(self.stage(graph), target, cache, plugins)
+        started = time.monotonic()
+        trtexec.run(trtexec.command(
+            EngineBuild(executable, files, graph["inputs"], self.plan.options, graph["outputs"])), log)
+        seconds = time.monotonic() - started
+        if not target.is_file() or not target.stat().st_size:
+            raise KhaiError(ErrorCode.OP_FAILED.value,
+                            f"{trtexec.TOOL} ended without a non-empty engine for graph {graph['name']}: "
+                            + " | ".join(trtexec.last_lines(log)))
+        used = {"sha256": file_sha256(cache), "reused": reused} if cache is not None and cache.is_file() else None
+        return BuiltEngine(graph, target, seconds, used)
+
+    def checkpoint(self) -> Mapping[str, str]:
+        """The checkpoint the export came from (the export result's provenance names it); ``invalid_settings``
+        when it names none or another one than ``export.json``'s ``source``.
+        """
+        reference = (self.request["exported"].get("provenance") or {}).get("checkpoint")
+        if not isinstance(reference, Mapping) or reference.get("sha256") != self.plan.export["source"]:
+            raise ValidationError(ErrorCode.INVALID_SETTINGS.value,
+                                  "The export's provenance does not name the checkpoint export.json came from "
+                                  f"({self.plan.export['source']})")
+        return reference
+
+
+def _hardware(plan: CompilePlan) -> dict[str, Any]:
+    """The hardware profile of the GPU the Job builds on; ``invalid_settings`` for a hardware compatible build
+    on a Jetson (its engines run on its own GPU only).
+    """
+    with cuda_context(DEVICE) as context:
+        profile = hardware.profile(context, runtime.version())
+    compatible = plan.options.hardware_compatibility != HardwareCompatibility.NONE
+    if compatible and profile["platform"] == GpuPlatform.JETSON:
+        raise ValidationError(ErrorCode.INVALID_SETTINGS.value,
+                              "A Jetson engine is built for its own GPU only: set compile.tensorrt "
+                              "hardware_compatibility to none")
+    return profile
+
+
+def _layers(built: list[BuiltEngine]) -> list[int]:
+    """The layer count of every built engine, each loaded with this worker's TensorRT on the Job's GPU."""
+    with cuda_context(DEVICE):
+        return [engines.layer_count(engine.path) for engine in built]
+
+
+@register("tensorrt")
 class TensorRT(CompileMethod):
     """Build a TensorRT engine for the deployment precision and batch."""
 
+    params_model = params.TensorRT
+    defaults: ClassVar[dict] = {"workspace_mb": 8192, "optimization_level": 3, "batch": {"min": 1, "opt": 8, "max": 32}, "hardware_compatibility": "none", "timing_cache": True, "strict_precision": True}
+    module_default: ClassVar[bool] = True
+    # the builder lowers an FP32 export to FP16 when strict_precision is off (``plan._precision``)
+    converts: ClassVar[tuple] = ({"from": "fp32", "to": "fp16", "params": {"strict_precision": False}},)
+
     requires = (Hook.EXPORT,)
+    accepts: ClassVar[dict] = {"kind": "khai/model-export@1", "formats": ["onnx"]}
 
     def run(self, request: Mapping[str, Any], context: Any) -> dict[str, Any]:
-        """The ``Compiled`` result: one engine and ``engine.json`` per graph of the request's export, stored in the
-        Job, with the checkpoint the export came from, its precision, the GPU it was built on and the timing cache.
-
-        ``invalid_arguments`` outside a Job, for an invalid request, an export that does not check out
-        (``ops.exported``), a deployment precision or batch the engine cannot have, or a graph TensorRT refuses;
-        ``not_implemented`` for a runtime other than TensorRT; ``not_available`` without a GPU, pycuda or TensorRT;
-        ``op_failed`` when a build fails.
+        """The ``Compiled`` result of building the request's export for its deployment: one engine and its
+        ``engine.json`` per graph, the hardware they were built on and the timing cache after the builds.
+        ValueError outside a Job; ``invalid_settings`` for a request the export cannot serve (``plan``);
+        ``not_available`` without ``trtexec``, TensorRT or pycuda; ``op_failed`` for a failed build.
         """
         if context is None:
-            raise ValidationError(ErrorCode.INVALID_ARGUMENTS.value,
-                                  "compile.tensorrt runs inside a Job: it reads the export and writes engines there")
-        try:
-            parsed = CompileRequest.parse(request, "compile request")
-        except ValueError as error:
-            raise ValidationError(ErrorCode.INVALID_ARGUMENTS.value, str(error)) from None
-        deployment = parsed.deployment
-        if deployment.runtime != Runtime.TENSORRT.value:
-            raise CapabilityError(ErrorCode.NOT_IMPLEMENTED.value,
-                                  f"compile.tensorrt builds TensorRT engines, not the {deployment.runtime} runtime")
-        staged = stage_export(request["exported"], context.artifacts, context.workspace)
-        precision = self._precision(staged.metadata, deployment.precision)
-        graphs = select_graphs(staged.metadata, parsed.graphs)
-        for graph in graphs:
-            self._check_batch(staged.metadata, graph, deployment.batch)
-        cache = self._earlier_cache(request.get("timing_cache"), context)
-        engines, built_seconds = [], 0.0
-        with cuda_context(DEVICE) as device:
-            hardware = hardware_profile(device)
-            self._check_platform(hardware)
-            for graph in graphs:
-                built = build_engine(staged.graph_file(graph), self._options(cache))
-                engines.append(self._store(graph, built, staged, precision, hardware, request["model"], context))
-                cache = built.timing_cache or cache
-                built_seconds += built.seconds
-        kept = self.params["timing_cache"] and cache is not None
-        result = {
-            "schema_version": SCHEMA_VERSION,
-            "engines": engines,
-            "checkpoint": staged.checkpoint,
-            "precision": precision,
-            "hardware": hardware,
-            "timing_cache": context.artifacts.put_stream(BytesIO(cache), ArtifactSchema.TIMING_CACHE) if kept else None,
-            "provenance": {"method": f"compile.{self.name}", "tensorrt": runtime.version(), "export": staged.digest,
-                           "graphs": [graph.name for graph in graphs], "build_seconds": round(built_seconds, 3),
-                           "params": dict(self.params)},
-        }
-        return dict(Compiled.check(result, "compile result"))
+            raise ValueError("compile.tensorrt runs inside a Job: it reads the export and writes the engines there")
+        CompileRequest.check(request, "compile request")
+        metadata = request["exported"]["metadata"]
+        export = read_export(context.artifacts.read_json(metadata))
+        job = _Compilation(request, context,
+                           compile_plan(request, self.params, export, formats=self.accepts["formats"]))
+        checkpoint, executable = job.checkpoint(), trtexec.find()
+        record = BuildRecord(job.plan.export, metadata["sha256"], job.plan.options, job.plan.precision,
+                             _hardware(job.plan))
+        job.seed_timing_cache()
+        plugins = job.stage_plugins()
+        built = []
+        for index, graph in enumerate(job.plan.graphs):
+            current().tick(Update(trtexec.PHASE, step=index, of=len(job.plan.graphs), message=graph["name"]))
+            built.append(job.build(graph, executable, plugins))
+        log = context.artifacts.put_file(job.workspace / TOOL_LOG, ArtifactSchema.OPERATION_LOG)
+        compiled = {"schema_version": 1, "engines": self._stored(job, built, record), "checkpoint": dict(checkpoint),
+                    "precision": record.precision, "hardware": dict(record.hardware),
+                    "timing_cache": self._stored_cache(job),
+                    "provenance": {"export": metadata, "tool": trtexec.TOOL, "log": log}}
+        return dict(Compiled.check(compiled, "compile result"))
 
-    def _precision(self, metadata: ExportMetadata, wanted: Optional[str]) -> str:
-        """The engine's precision (the export's); a different deployment precision fails the build with
-        ``strict_precision`` and is logged without.
-        """
-        precision = engine_precision(metadata.quantization).value
-        if wanted is not None and wanted != precision:
-            message = (f"The deployment asks for {wanted} but the export is {precision}: a strongly typed engine "
-                       f"runs at the export's precision (export at {wanted} instead)")
-            if self.params["strict_precision"]:
-                raise ValidationError(ErrorCode.INVALID_ARGUMENTS.value, message)
-            LOG.warning("%s; building at %s (strict_precision is off)", message, precision)
-        return precision
+    @staticmethod
+    def _stored(job: _Compilation, built: list[BuiltEngine], record: BuildRecord) -> list[dict[str, Any]]:
+        """Store every engine and its ``engine.json`` in the Job; the result's ``engines`` entries."""
+        artifacts, stored = job.context.artifacts, []
+        for engine, layers in zip(built, _layers(built), strict=True):
+            reference = artifacts.put_file(engine.path, ArtifactSchema.TRT_ENGINE)
+            entry = {"path": engine.path.name, "sha256": reference["sha256"], "size_bytes": engine.path.stat().st_size}
+            document = engine_metadata(engine, EngineFacts(entry, layers), record)
+            stored.append({"graph": engine.graph["name"], "engine": reference,
+                           "metadata": artifacts.put_json(document, ArtifactSchema.ENGINE_METADATA)})
+        return stored
 
-    def _check_batch(self, metadata: ExportMetadata, graph: Graph, batch: Optional[int]) -> None:
-        """The deployment batch is one ``graph``'s engine takes: within the batch range of a dynamic batch axis,
-        the export's batch size otherwise; ``invalid_arguments`` when not.
-        """
-        dynamic = batch_axis(graph)
-        if batch is None:
-            return
-        low, high = self.params["batch"]["min"], self.params["batch"]["max"]
-        if dynamic and not low <= batch <= high:
-            raise ValidationError(ErrorCode.INVALID_ARGUMENTS.value,
-                                  f"The deployment batch {batch} is outside the engine's batch range {low}..{high} "
-                                  f"(compile.tensorrt.batch)")
-        if not dynamic and metadata.batch_size != batch:
-            raise ValidationError(ErrorCode.INVALID_ARGUMENTS.value,
-                                  f"graph {graph.name} is exported for batch {metadata.batch_size}, "
-                                  f"not the deployment batch {batch}")
-
-    def _earlier_cache(self, reference: Optional[Mapping[str, str]], context: Any) -> Optional[bytes]:
-        """The request's timing cache when the params keep one, else None."""
-        if reference is None or not self.params["timing_cache"]:
+    @staticmethod
+    def _stored_cache(job: _Compilation) -> dict[str, str] | None:
+        """The Job's timing cache stored for the next build; ``None`` when none was kept or written."""
+        cache = job.timing_cache
+        if cache is None or not cache.is_file():
             return None
-        try:
-            return context.artifacts.path(reference).read_bytes()
-        except FileNotFoundError:
-            raise ValidationError(ErrorCode.INVALID_ARGUMENTS.value,
-                                  "The timing cache is not staged for this Job") from None
-        except ValueError as error:
-            raise ValidationError(ErrorCode.CHECKSUM_MISMATCH.value, f"timing cache: {error}") from None
-
-    def _check_platform(self, hardware: Mapping[str, Any]) -> None:
-        """A Jetson builds for its own GPU only: ``invalid_arguments`` for another hardware compatibility."""
-        level = self.params["hardware_compatibility"]
-        if hardware["platform"] == GpuPlatform.JETSON.value and level != HardwareCompatibility.NONE.value:
-            raise ValidationError(ErrorCode.INVALID_ARGUMENTS.value,
-                                  f"A Jetson builds engines for its own GPU only, not hardware compatibility {level}")
-
-    def _options(self, cache: Optional[bytes]) -> BuildOptions:
-        """The build options from the params, reusing ``cache``."""
-        batch = self.params["batch"]
-        return BuildOptions(workspace_mb=self.params["workspace_mb"],
-                            optimization_level=self.params["optimization_level"],
-                            hardware_compatibility=self.params["hardware_compatibility"],
-                            batch=(batch["min"], batch["opt"], batch["max"]),
-                            timing_cache=cache, keep_timing_cache=self.params["timing_cache"])
-
-    def _store(self, graph: Graph, built: BuiltEngine, staged: StagedExport, precision: str,
-               hardware: Mapping[str, Any], model: str, context: Any) -> dict[str, Any]:
-        """Write ``graph``'s engine and its ``engine.json`` into the Job; the ``CompiledEngine`` naming both."""
-        engine_ref = context.artifacts.put_stream(BytesIO(built.serialized), ArtifactSchema.TRT_ENGINE)
-        engine = runtime.tensorrt().Runtime(runtime.logger()).deserialize_cuda_engine(built.serialized)
-        if engine is None:
-            raise KhaiError(ErrorCode.OP_FAILED.value, f"TensorRT cannot load the engine it built for {graph.name}")
-        try:
-            tensors, layers = io_tensors(engine), layer_counts(engine)
-        finally:
-            del engine
-        cache = None
-        if built.timing_cache is not None:
-            cache = {"sha256": hashlib.sha256(built.timing_cache).hexdigest(), "reused": built.cache_reused}
-        document = engine_metadata(
-            model=model,
-            engine={"path": graph.name + ENGINE_SUFFIX, "sha256": engine_ref["sha256"],
-                    "size_bytes": len(built.serialized)},
-            source={"export": staged.digest, "graph": graph.name, "onnx": graph.file.sha256,
-                    "checkpoint": staged.metadata.source},
-            precision=precision,
-            hardware=hardware,
-            build={"strongly_typed": True, "optimization_level": self.params["optimization_level"],
-                   "hardware_compatibility": self.params["hardware_compatibility"],
-                   "workspace_mb": self.params["workspace_mb"]},
-            io=engine_io(graph, tensors), layers=layers, timing_cache=cache, build_seconds=built.seconds,
-            producer=producer(runtime.version()),
-        )
-        metadata_ref = context.artifacts.put_json(document, ArtifactSchema.ENGINE_METADATA)
-        LOG.info("engine %s: %s, %d layers %s", graph.name, precision, layers["total"], layers["by_precision"])
-        return {"graph": graph.name, "engine": engine_ref, "metadata": metadata_ref}
+        return job.context.artifacts.put_file(cache, ArtifactSchema.TIMING_CACHE)

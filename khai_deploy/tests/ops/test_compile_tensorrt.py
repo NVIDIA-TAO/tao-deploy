@@ -1,168 +1,210 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""``compile.tensorrt``: CompileRequest -> Compiled.
-
-Without a GPU: the request is refused typed before any build (outside a Job, an invalid request, another runtime, a
-deployment precision unlike the export's, a deployment batch the engine cannot take). On the GPU (``make
-image-test``): a compile Job run the way ``khai-op run`` runs it, under ``KHAI_STACK=deploy``, builds an engine and
-an ``engine.json`` per graph of a tiny export, carries the timing cache from one graph to the next and keeps it; a
-later build reuses it; an export at another precision builds at the export's when ``strict_precision`` is off.
-"""
+"""``compile.tensorrt`` as a Job: from a staged export (``export.json`` and its files) and a deployment to the
+``Compiled`` result: one engine and its ``engine.json`` per graph, the hardware profile, the timing cache.
+The tool, pycuda and TensorRT are stand-ins (``conftest``): what runs here is the method's own file
+handling, command and contracts. A real build needs the deploy image and a GPU."""
+import hashlib
 import json
+from pathlib import Path
+from types import SimpleNamespace
 
-import numpy as np
 import pytest
-from khai.core.cv.container import RESULT_FILE, Exit
-from khai.core.cv.defaults import method_params
-from khai.core.cv.schema.components import Compiled
-from khai.core.cv.schema.deploy import parse_engine_metadata
-from khai.core.cv.vocab import Module
-from khai.core.errors import KhaiError
-from khai.op import registry
-from khai.op.jobs.jobs import JobArtifacts, JobContext
+from khai.core.errors import CapabilityError, KhaiError, ValidationError
+from khai.op.jobs import JobArtifacts, JobContext
+from khai.op.resolved import NO_VALUES
+from khai_deploy.contracts import Compiled
+from khai_deploy.engine import parse_engine_metadata
+from khai_deploy.ops.methods.compile.tensorrt import TensorRT
 
-SOURCE = "5" * 64  # conftest's: the checkpoint the test exports come from
-PARAMS = {**method_params(Module.COMPILE, "tensorrt"), "workspace_mb": 256, "batch": {"min": 1, "opt": 4, "max": 8}}
-DEPLOYMENT = {"device": "a100", "runtime": "trt"}
-INT8 = {"precision": "int8", "method": "ptq_int8", "tool": "modelopt", "tool_version": "0.41", "explicit": True,
-        "calibration": {"dataset": "6" * 64, "role": "calibration", "samples": 8, "algorithm": "max"},
-        "checkpoint": SOURCE}
+GOLDEN = json.loads((Path(__file__).parent / "fixtures" / "trtexec" / "golden.json").read_text())
+FILES = {"model.onnx": b"onnx graph", "model.onnx.data": b"onnx weights", "checkpoint": b"checkpoint"}
 
 
-def _fake(jobs, quantization=None, batch_size=-1, batch="batch"):
-    """An export whose graph bytes are not ONNX: enough for every check made before a build."""
-    shape = [batch, 16]
-    tensor = jobs.tensor
-    graph = ("main", "main.onnx", (), [tensor("x", "float32", shape)], [tensor("y", "float32", [batch, 8])])
-    return jobs.Export({"main.onnx": b"not built"}, [graph], quantization or jobs.FP16, batch_size)
+def _sha(data):
+    return hashlib.sha256(data).hexdigest()
 
 
-def _request(exported, **fields):
-    return {"schema_version": 1, "model": "tiny", "exported": exported, "deployment": DEPLOYMENT, **fields}
+def _reference(data, schema):
+    return {"uri": f"cache://{schema}", "sha256": _sha(data), "schema": schema}
 
 
-def _method(**params):
-    return registry.get(Module.COMPILE, "tensorrt")({**PARAMS, **params})
+def _export():
+    """The golden fixture's recorded ``export.json`` with the digests of the staged files."""
+    document = json.loads(json.dumps(GOLDEN["cases"][0]["export"]))
+    graph = document["graphs"][0]
+    graph["file"] = {"path": "model.onnx", "sha256": _sha(FILES["model.onnx"]), "size_bytes": len(FILES["model.onnx"])}
+    data = FILES["model.onnx.data"]
+    graph["external_data"] = [{"path": "model.onnx.data", "sha256": _sha(data), "size_bytes": len(data)}]
+    document["source"] = _sha(FILES["checkpoint"])
+    return document
 
 
 @pytest.fixture
-def job(tmp_path, jobs):
-    """``(stage, context, jobs)``: stage an Export into the Job's inputs; the Job's context; Job support."""
-    context = JobContext(JobArtifacts(tmp_path / "inputs", tmp_path / "outputs"), tmp_path / "workspace")
-    context.workspace.mkdir()
-    return (lambda export: export.stage(tmp_path / "inputs")), context, jobs
+def job(tmp_path):
+    """A compile Job's context and request: the export staged in its inputs by digest, as the host stages it."""
+    inputs, outputs, workspace = tmp_path / "inputs", tmp_path / "outputs", tmp_path / "workspace"
+    for folder in (inputs, outputs, workspace):
+        folder.mkdir()
+    metadata = json.dumps(_export()).encode()
+    for data in (metadata, *FILES.values()):
+        (inputs / _sha(data)).write_bytes(data)
+    exported = {"schema_version": 1, "metadata": _reference(metadata, "model-export-metadata"),
+                "files": [_reference(FILES["model.onnx"], "model-onnx"), _reference(FILES["model.onnx.data"], "model-onnx-data")],
+                "provenance": {"checkpoint": _reference(FILES["checkpoint"], "model-checkpoint")}}
+    request = {"schema_version": 1, "model": "siglip2-pas", "exported": exported,
+               "deployment": {"device": "a100", "runtime": "trt", "precision": "fp32", "batch": 8}}
+    context = JobContext(JobArtifacts(inputs, outputs), workspace, NO_VALUES)
+    return SimpleNamespace(request=request, context=context, inputs=inputs, workspace=workspace)
 
 
-def test_compile_tensorrt_runs_only_inside_a_job():
-    with pytest.raises(KhaiError, match="inside a Job") as raised:
-        _method().run(_request({}), None)
-    assert raised.value.code == "invalid_arguments"
+def _compile(job, **params):
+    return TensorRT({**TensorRT.defaults, **params}).run(job.request, job.context)
 
 
-def test_an_invalid_request_and_another_runtime_are_refused(job):
-    stage, context, jobs = job
-    exported = stage(_fake(jobs))
-    with pytest.raises(KhaiError, match="compile request") as raised:
-        _method().run({**_request(exported), "graphs": ["main", "main"]}, context)
-    assert raised.value.code == "invalid_arguments"
-    with pytest.raises(KhaiError, match="not the ort runtime") as raised:
-        _method().run(_request(exported, deployment={**DEPLOYMENT, "runtime": "ort"}), context)
-    assert raised.value.code == "not_implemented"
+def test_a_compile_job_returns_the_engine_and_its_metadata(job, fake_trtexec, fake_gpu):
+    result = _compile(job)
+    Compiled.check(result, "compile result")
+    artifacts, (entry,) = job.context.artifacts, result["engines"]
+    assert entry["graph"] == "model"
+    assert (entry["engine"]["schema"], entry["metadata"]["schema"]) == ("model-trt-engine", "model-engine-metadata")
+    assert artifacts.path(entry["engine"]).read_bytes() == b"engine of onnx graph"
+    assert result["checkpoint"] == job.request["exported"]["provenance"]["checkpoint"]
+    assert result["precision"] == "fp32"
+    assert result["hardware"] == {
+        "gpu": "NVIDIA A100 80GB PCIe", "compute_capability": "8.0", "memory_mb": 81182, "driver": "580.95.05",
+        "cuda": "13.0", "tensorrt": "10.16.0.72", "arch": "x86_64", "platform": "discrete"}
+    assert artifacts.path(result["timing_cache"]).read_bytes() == b"timing;"
+    assert result["provenance"]["export"] == job.request["exported"]["metadata"]
+    assert "PASSED TensorRT.trtexec" in artifacts.path(result["provenance"]["log"]).read_text()
+    assert fake_gpu.driver.calls == ["push", "pop", "push", "pop"]   # the profile, then the engines; none left
 
 
-def test_a_deployment_precision_unlike_the_exports_fails_with_strict_precision(job):
-    stage, context, jobs = job
-    exported = stage(_fake(jobs, quantization=INT8))
-    with pytest.raises(KhaiError, match="asks for fp16 but the export is int8") as raised:
-        _method().run(_request(exported, deployment={**DEPLOYMENT, "precision": "fp16"}), context)
-    assert raised.value.code == "invalid_arguments"
+def test_the_tool_gets_the_command_of_the_staged_export(job, fake_trtexec, fake_gpu):
+    _compile(job)
+    export = job.workspace / "export"
+    assert fake_trtexec.runs() == [[
+        str(fake_trtexec.path), f"--onnx={export / 'model.onnx'}", f"--saveEngine={job.workspace / 'model.engine'}",
+        "--skipInference", "--device=0", "--memPoolSize=workspace:8192",
+        "--minShapes=image:1x3x256x256,input_ids:1x64,attention_mask:1x64",
+        "--optShapes=image:8x3x256x256,input_ids:8x64,attention_mask:8x64",
+        "--maxShapes=image:32x3x256x256,input_ids:32x64,attention_mask:32x64",
+        f"--timingCacheFile={job.workspace / 'timing.cache'}"]]
+    # the graph and its external data sit side by side under their export.json names, as regular files
+    assert (export / "model.onnx.data").read_bytes() == FILES["model.onnx.data"]
+    assert not (export / "model.onnx").is_symlink()
 
 
-@pytest.mark.parametrize("export, batch, message", [
-    ({}, 16, "outside the engine's batch range 1..8"),
-    ({"batch_size": 4, "batch": 4}, 2, "exported for batch 4, not the deployment batch 2"),
-])
-def test_a_deployment_batch_the_engine_cannot_take_is_refused(job, export, batch, message):
-    stage, context, jobs = job
-    exported = stage(_fake(jobs, **export))
-    with pytest.raises(KhaiError, match=message) as raised:
-        _method().run(_request(exported, deployment={**DEPLOYMENT, "batch": batch}), context)
-    assert raised.value.code == "invalid_arguments"
+def test_engine_json_says_what_was_built_from_what_and_where(job, fake_trtexec, fake_gpu):
+    result = _compile(job)
+    entry = result["engines"][0]
+    document = job.context.artifacts.read_json(entry["metadata"])
+    parsed = parse_engine_metadata(document)
+    engine = job.context.artifacts.path(entry["engine"])
+    assert document["engine"] == {"path": "model.engine", "sha256": entry["engine"]["sha256"],
+                                  "size_bytes": engine.stat().st_size}
+    assert document["source"] == {"export": job.request["exported"]["metadata"]["sha256"], "graph": "model",
+                                  "onnx": _sha(FILES["model.onnx"]), "checkpoint": _sha(FILES["checkpoint"])}
+    assert document["build"] == {"strongly_typed": False, "optimization_level": 3, "hardware_compatibility": "none",
+                                 "workspace_mb": 8192}
+    assert document["io"][0] == {"name": "image", "dtype": "float32", "shape": ["batch", 3, 256, 256], "mode": "input",
+                                 "profile": {"min": [1, 3, 256, 256], "opt": [8, 3, 256, 256], "max": [32, 3, 256, 256]}}
+    assert [tensor["name"] for tensor in document["io"] if tensor["mode"] == "output"] == [
+        "image_embedding", "text_embedding", "logit_scale", "logit_bias"]
+    assert document["layers"] == {"total": 424}
+    assert document["timing_cache"] == {"sha256": _sha(b"timing;"), "reused": False}
+    assert (parsed.precision, parsed.hardware.tensorrt, parsed.producer.package) == ("fp32", "10.16.0.72", "khai-deploy")
+    assert parsed.build_seconds >= 0
 
 
-def test_an_unknown_graph_is_refused_before_any_build(job):
-    stage, context, jobs = job
-    with pytest.raises(KhaiError, match="no graph vision") as raised:
-        _method().run(_request(stage(_fake(jobs)), graphs=["vision"]), context)
-    assert raised.value.code == "invalid_arguments"
+def test_the_requests_timing_cache_is_reused_and_updated(job, fake_trtexec, fake_gpu):
+    earlier = b"earlier;"
+    (job.inputs / _sha(earlier)).write_bytes(earlier)
+    job.request["timing_cache"] = _reference(earlier, "trt-timing-cache")
+    result = _compile(job)
+    assert job.context.artifacts.path(result["timing_cache"]).read_bytes() == b"earlier;timing;"
+    document = job.context.artifacts.read_json(result["engines"][0]["metadata"])
+    assert document["timing_cache"] == {"sha256": _sha(b"earlier;timing;"), "reused": True}
 
 
-# --- On the GPU --------------------------------------------------------------------------------------------------
+def test_without_a_timing_cache_none_is_passed_or_returned(job, fake_trtexec, fake_gpu):
+    result = _compile(job, timing_cache=False)
+    assert result["timing_cache"] is None
+    assert not [argument for argument in fake_trtexec.runs()[0] if argument.startswith("--timingCacheFile")]
+    assert job.context.artifacts.read_json(result["engines"][0]["metadata"])["timing_cache"] is None
 
 
-def compile_job(jobs, root, export, **request):
-    """Run a compile Job of ``export`` (``student.compile``); its paths and exit code."""
-    methods = {"compile": {"name": "tensorrt", "params": PARAMS}}
-    return jobs.run_job(root, "compile_1", "compile", "student.compile", methods,
-                        lambda inputs: _request(export.stage(inputs), **request))
+def test_a_lowered_build_reports_the_engines_precision(job, fake_trtexec, fake_gpu):
+    job.request["deployment"]["precision"] = "fp16"
+    result = _compile(job, strict_precision=False)
+    assert result["precision"] == "fp16"
+    assert "--fp16" in fake_trtexec.runs()[0]
+    document = job.context.artifacts.read_json(result["engines"][0]["metadata"])
+    assert (document["precision"], document["build"]["strongly_typed"]) == ("fp16", False)
 
 
-def _object(paths, reference):
-    return paths.outputs / "objects" / reference["sha256"]
+def test_a_request_the_export_cannot_serve_is_refused_before_any_build(job, fake_trtexec, fake_gpu):
+    job.request["deployment"]["precision"] = "int8"
+    with pytest.raises(ValidationError, match="asks for int8 and the export is fp32") as raised:
+        _compile(job)
+    assert raised.value.code == "invalid_settings"
+    assert fake_trtexec.runs() == []
 
 
-@pytest.mark.gpu
-def test_a_compile_job_builds_an_engine_and_engine_json_per_graph(graphs, jobs, engine_run, expected, tmp_path):
-    export = jobs.tiny_export(graphs)
-    paths, code = compile_job(jobs, tmp_path / "khai", export)
-    result = json.loads((paths.outputs / RESULT_FILE).read_text())
-    assert code == Exit.SUCCEEDED, result
-    compiled = Compiled.parse(json.loads((paths.outputs / result["report"]).read_text()))
-    assert [entry.graph for entry in compiled.engines] == ["image", "matmul"]
-    assert (compiled.precision, compiled.checkpoint.sha256) == ("fp16", SOURCE)
-    assert compiled.hardware.tensorrt and compiled.timing_cache is not None
-    reused = []
-    for entry, graph in zip(compiled.engines, export.document["graphs"]):
-        document = parse_engine_metadata(json.loads(_object(paths, entry.metadata.to_json()).read_text()))
-        assert document.engine.sha256 == entry.engine.sha256 and document.engine.path == f"{entry.graph}.engine"
-        assert (document.source.graph, document.source.onnx) == (graph["name"], graph["file"]["sha256"])
-        assert document.source.checkpoint == SOURCE and document.precision == "fp16"
-        assert document.io[0].profile.to_json() == {"min": [1, *graph["inputs"][0]["shape"][1:]],
-                                                    "opt": [4, *graph["inputs"][0]["shape"][1:]],
-                                                    "max": [8, *graph["inputs"][0]["shape"][1:]]}
-        reused.append(document.timing_cache.reused)
-    assert reused == [False, True]  # the second graph's build reuses the first's timing cache
-    image = np.random.default_rng(4).integers(0, 256, (2, 3, 4, 4), dtype=np.uint8)
-    serialized = _object(paths, compiled.engines[0].engine.to_json()).read_bytes()
-    embedding = engine_run(serialized, {"image": image})["embedding"].astype(np.float32)
-    reference = (image.reshape(2, -1).astype(np.float32) / 255) @ expected["image_weights"].astype(np.float32)
-    np.testing.assert_allclose(embedding, reference, rtol=2e-2, atol=2e-2)
+def test_a_missing_tool_is_not_available(job, fake_gpu, monkeypatch, tmp_path):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(CapabilityError, match="needs trtexec on PATH") as raised:
+        _compile(job)
+    assert raised.value.code == "not_available"
 
 
-@pytest.mark.gpu
-def test_a_later_build_reuses_the_kept_timing_cache_and_strict_precision_off_builds_the_exports(graphs, jobs,
-                                                                                                 tmp_path):
-    builds = iter(range(3))
+def test_a_failed_build_quotes_the_tools_last_lines(job, fake_trtexec, fake_gpu, monkeypatch):
+    monkeypatch.setenv("FAKE_TRTEXEC_MODE", "fail")
+    with pytest.raises(KhaiError, match="exit code 3: .*Engine could not be created from network") as raised:
+        _compile(job)
+    assert raised.value.code == "op_failed"
 
-    def build(method, **fields):
-        """One compile in a Job of its own (fresh inputs, outputs and workspace); its result and artifacts."""
-        folder = tmp_path / f"job_{next(builds)}"
-        context = JobContext(JobArtifacts(folder / "inputs", folder / "outputs"), folder / "workspace")
-        context.workspace.mkdir(parents=True)
-        cache = fields.pop("cache", None)
-        if cache is not None:
-            (folder / "inputs").mkdir(parents=True)
-            (folder / "inputs" / cache["sha256"]).write_bytes(cache["bytes"])
-            fields["timing_cache"] = {key: cache[key] for key in ("uri", "sha256", "schema")}
-        exported = jobs.tiny_export(graphs).stage(folder / "inputs")
-        return method.run(_request(exported, graphs=["matmul"], **fields), context), context.artifacts
 
-    first, artifacts = build(_method())
-    cache = {**first["timing_cache"], "bytes": artifacts.path(first["timing_cache"]).read_bytes()}
-    again, artifacts = build(_method(strict_precision=False), cache=cache,
-                             deployment={**DEPLOYMENT, "precision": "int8"})
-    assert artifacts.read_json(again["engines"][0]["metadata"])["timing_cache"]["reused"]
-    assert again["precision"] == "fp16"
-    unkept, artifacts = build(_method(timing_cache=False))
-    assert unkept["timing_cache"] is None
-    assert artifacts.read_json(unkept["engines"][0]["metadata"])["timing_cache"] is None
+def test_a_build_that_ends_without_an_engine_fails(job, fake_trtexec, fake_gpu, monkeypatch):
+    monkeypatch.setenv("FAKE_TRTEXEC_MODE", "empty")
+    with pytest.raises(KhaiError, match="ended without a non-empty engine for graph model") as raised:
+        _compile(job)
+    assert raised.value.code == "op_failed"
+
+
+def test_an_engine_this_tensorrt_cannot_load_fails_with_its_errors(job, fake_trtexec, fake_gpu, monkeypatch):
+    monkeypatch.setattr(fake_gpu.tensorrt, "LAYERS", None)
+    with pytest.raises(KhaiError, match=r"cannot load the engine it built \(model.engine\): .*magicTagRead") as raised:
+        _compile(job)
+    assert raised.value.code == "op_failed"
+    assert fake_gpu.driver.calls[-1] == "pop"
+
+
+def test_a_file_export_json_lists_must_be_among_the_requests_files(job, fake_trtexec, fake_gpu):
+    job.request["exported"]["files"].pop()
+    with pytest.raises(ValidationError, match="do not hold model.onnx.data") as raised:
+        _compile(job)
+    assert raised.value.code == "invalid_settings"
+
+
+def test_the_exports_provenance_must_name_its_checkpoint(job, fake_trtexec, fake_gpu):
+    job.request["exported"]["provenance"] = {}
+    with pytest.raises(ValidationError, match="does not name the checkpoint") as raised:
+        _compile(job)
+    assert raised.value.code == "invalid_settings"
+
+
+def test_a_hardware_compatible_build_on_a_jetson_is_refused(job, fake_trtexec, fake_gpu, monkeypatch, tmp_path):
+    release = tmp_path / "nv_tegra_release"
+    release.write_text("# R36 (release)")
+    monkeypatch.setattr("khai_deploy.ops.cuda.hardware.TEGRA_RELEASE", release)
+    monkeypatch.setattr("khai_deploy.ops.cuda.hardware.platform.machine", lambda: "aarch64")
+    with pytest.raises(ValidationError, match="A Jetson engine is built for its own GPU only"):
+        _compile(job, hardware_compatibility="ampere_plus")
+    assert fake_trtexec.runs() == []
+    assert _compile(job)["hardware"]["platform"] == "jetson"
+
+
+def test_outside_a_job_the_method_refuses():
+    with pytest.raises(ValueError, match="runs inside a Job"):
+        TensorRT(dict(TensorRT.defaults)).run({}, None)

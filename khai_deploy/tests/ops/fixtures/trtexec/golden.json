@@ -1,0 +1,1022 @@
+{
+  "source": "khai_pytorch/ops/models/siglip2/scripts/export.py::engine_command",
+  "recorded_with": "the real function; missing packages stubbed for import, onnx.load reading export.json",
+  "stubbed": [
+    "huggingface_hub",
+    "onnx",
+    "safetensors",
+    "torch",
+    "transformers"
+  ],
+  "cases": [
+    {
+      "name": "dynamic_batch_pack_defaults",
+      "export": {
+        "schema": "khai.export.v1",
+        "model": "siglip2-pas",
+        "format": "onnx",
+        "opset_version": 17,
+        "batch_size": -1,
+        "source": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "producer": {
+          "package": "khai-pytorch",
+          "version": "0.1.0.dev0",
+          "libraries": {
+            "torch": "2.8.0",
+            "onnx": "1.18.0"
+          }
+        },
+        "graphs": [
+          {
+            "name": "model",
+            "file": {
+              "path": "model.onnx",
+              "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "size_bytes": 1
+            },
+            "external_data": [
+              {
+                "path": "model.onnx.data",
+                "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                "size_bytes": 1
+              }
+            ],
+            "inputs": [
+              {
+                "name": "image",
+                "dtype": "float32",
+                "shape": [
+                  "batch",
+                  3,
+                  256,
+                  256
+                ],
+                "role": "image"
+              },
+              {
+                "name": "input_ids",
+                "dtype": "int64",
+                "shape": [
+                  "batch",
+                  64
+                ],
+                "role": "input_ids"
+              },
+              {
+                "name": "attention_mask",
+                "dtype": "int64",
+                "shape": [
+                  "batch",
+                  64
+                ],
+                "role": "attention_mask"
+              }
+            ],
+            "outputs": [
+              {
+                "name": "image_embedding",
+                "dtype": "float32",
+                "shape": [
+                  "batch",
+                  1152
+                ],
+                "role": "embedding"
+              },
+              {
+                "name": "text_embedding",
+                "dtype": "float32",
+                "shape": [
+                  "batch",
+                  1152
+                ],
+                "role": "embedding"
+              },
+              {
+                "name": "logit_scale",
+                "dtype": "float32",
+                "shape": [
+                  1
+                ],
+                "role": "other"
+              },
+              {
+                "name": "logit_bias",
+                "dtype": "float32",
+                "shape": [
+                  1
+                ],
+                "role": "other"
+              }
+            ],
+            "preprocess": [
+              {
+                "kind": "image",
+                "input": "image",
+                "height": 256,
+                "width": 256,
+                "resize": "bilinear",
+                "antialias": true,
+                "color": "RGB",
+                "layout": "NCHW",
+                "normalize": {
+                  "in_graph": false,
+                  "scale": 0.00392156862745098,
+                  "mean": [
+                    0.5,
+                    0.5,
+                    0.5
+                  ],
+                  "std": [
+                    0.5,
+                    0.5,
+                    0.5
+                  ]
+                }
+              },
+              {
+                "kind": "text",
+                "input_ids": "input_ids",
+                "attention_mask": "attention_mask",
+                "tokenizer": "model_processor",
+                "max_length": 64,
+                "padding": "max_length",
+                "truncation": true
+              }
+            ],
+            "embeddings": [
+              {
+                "id": "siglip2-pas",
+                "output": "image_embedding",
+                "dim": 1152,
+                "normalized": true
+              },
+              {
+                "id": "siglip2-pas",
+                "output": "text_embedding",
+                "dim": 1152,
+                "normalized": true
+              }
+            ]
+          }
+        ],
+        "sidecars": [
+          {
+            "path": "model_processor/tokenizer.json",
+            "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+            "size_bytes": 1
+          }
+        ],
+        "quantization": null,
+        "validation": {
+          "onnx_checker": true
+        }
+      },
+      "config": {
+        "results_dir": null,
+        "gpu_id": 0,
+        "onnx_file": "{root}/model.onnx",
+        "trt_engine": "{root}/model.engine",
+        "timing_cache": null,
+        "batch_size": -1,
+        "verbose": false,
+        "tensorrt": {
+          "workspace_size": 1024,
+          "min_batch_size": 1,
+          "opt_batch_size": 1,
+          "max_batch_size": 16,
+          "layers_precision": [],
+          "data_type": "fp32"
+        }
+      },
+      "executable": "/usr/src/tensorrt/bin/trtexec",
+      "argv": [
+        "/usr/src/tensorrt/bin/trtexec",
+        "--onnx={root}/model.onnx",
+        "--saveEngine={root}/model.engine",
+        "--skipInference",
+        "--device=0",
+        "--memPoolSize=workspace:1024",
+        "--minShapes=image:1x3x256x256,input_ids:1x64,attention_mask:1x64",
+        "--optShapes=image:1x3x256x256,input_ids:1x64,attention_mask:1x64",
+        "--maxShapes=image:16x3x256x256,input_ids:16x64,attention_mask:16x64"
+      ],
+      "argv_plan": [
+        "/usr/src/tensorrt/bin/trtexec",
+        "--onnx={root}/model.onnx",
+        "--saveEngine={root}/model.engine",
+        "--skipInference",
+        "--device=0",
+        "--memPoolSize=workspace:1024",
+        "--minShapes=image:1x3x256x256,input_ids:1x64,attention_mask:1x64",
+        "--optShapes=image:8x3x256x256,input_ids:8x64,attention_mask:8x64",
+        "--maxShapes=image:32x3x256x256,input_ids:32x64,attention_mask:32x64"
+      ]
+    },
+    {
+      "name": "dynamic_batch_fp16_timing_cache",
+      "export": {
+        "schema": "khai.export.v1",
+        "model": "siglip2-pas",
+        "format": "onnx",
+        "opset_version": 17,
+        "batch_size": -1,
+        "source": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "producer": {
+          "package": "khai-pytorch",
+          "version": "0.1.0.dev0",
+          "libraries": {
+            "torch": "2.8.0",
+            "onnx": "1.18.0"
+          }
+        },
+        "graphs": [
+          {
+            "name": "model",
+            "file": {
+              "path": "model.onnx",
+              "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "size_bytes": 1
+            },
+            "external_data": [
+              {
+                "path": "model.onnx.data",
+                "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                "size_bytes": 1
+              }
+            ],
+            "inputs": [
+              {
+                "name": "image",
+                "dtype": "float32",
+                "shape": [
+                  "batch",
+                  3,
+                  256,
+                  256
+                ],
+                "role": "image"
+              },
+              {
+                "name": "input_ids",
+                "dtype": "int64",
+                "shape": [
+                  "batch",
+                  64
+                ],
+                "role": "input_ids"
+              },
+              {
+                "name": "attention_mask",
+                "dtype": "int64",
+                "shape": [
+                  "batch",
+                  64
+                ],
+                "role": "attention_mask"
+              }
+            ],
+            "outputs": [
+              {
+                "name": "image_embedding",
+                "dtype": "float32",
+                "shape": [
+                  "batch",
+                  1152
+                ],
+                "role": "embedding"
+              },
+              {
+                "name": "text_embedding",
+                "dtype": "float32",
+                "shape": [
+                  "batch",
+                  1152
+                ],
+                "role": "embedding"
+              },
+              {
+                "name": "logit_scale",
+                "dtype": "float32",
+                "shape": [
+                  1
+                ],
+                "role": "other"
+              },
+              {
+                "name": "logit_bias",
+                "dtype": "float32",
+                "shape": [
+                  1
+                ],
+                "role": "other"
+              }
+            ],
+            "preprocess": [
+              {
+                "kind": "image",
+                "input": "image",
+                "height": 256,
+                "width": 256,
+                "resize": "bilinear",
+                "antialias": true,
+                "color": "RGB",
+                "layout": "NCHW",
+                "normalize": {
+                  "in_graph": false,
+                  "scale": 0.00392156862745098,
+                  "mean": [
+                    0.5,
+                    0.5,
+                    0.5
+                  ],
+                  "std": [
+                    0.5,
+                    0.5,
+                    0.5
+                  ]
+                }
+              },
+              {
+                "kind": "text",
+                "input_ids": "input_ids",
+                "attention_mask": "attention_mask",
+                "tokenizer": "model_processor",
+                "max_length": 64,
+                "padding": "max_length",
+                "truncation": true
+              }
+            ],
+            "embeddings": [
+              {
+                "id": "siglip2-pas",
+                "output": "image_embedding",
+                "dim": 1152,
+                "normalized": true
+              },
+              {
+                "id": "siglip2-pas",
+                "output": "text_embedding",
+                "dim": 1152,
+                "normalized": true
+              }
+            ]
+          }
+        ],
+        "sidecars": [
+          {
+            "path": "model_processor/tokenizer.json",
+            "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+            "size_bytes": 1
+          }
+        ],
+        "quantization": null,
+        "validation": {
+          "onnx_checker": true
+        }
+      },
+      "config": {
+        "results_dir": null,
+        "gpu_id": 1,
+        "onnx_file": "{root}/model.onnx",
+        "trt_engine": "{root}/model.engine",
+        "timing_cache": "{root}/timing.cache",
+        "batch_size": -1,
+        "verbose": false,
+        "tensorrt": {
+          "workspace_size": 8192,
+          "min_batch_size": 1,
+          "opt_batch_size": 8,
+          "max_batch_size": 32,
+          "layers_precision": [],
+          "data_type": "fp16"
+        }
+      },
+      "executable": "/usr/src/tensorrt/bin/trtexec",
+      "argv": [
+        "/usr/src/tensorrt/bin/trtexec",
+        "--onnx={root}/model.onnx",
+        "--saveEngine={root}/model.engine",
+        "--skipInference",
+        "--device=1",
+        "--memPoolSize=workspace:8192",
+        "--minShapes=image:1x3x256x256,input_ids:1x64,attention_mask:1x64",
+        "--optShapes=image:8x3x256x256,input_ids:8x64,attention_mask:8x64",
+        "--maxShapes=image:32x3x256x256,input_ids:32x64,attention_mask:32x64",
+        "--fp16",
+        "--timingCacheFile={root}/timing.cache"
+      ],
+      "argv_plan": [
+        "/usr/src/tensorrt/bin/trtexec",
+        "--onnx={root}/model.onnx",
+        "--saveEngine={root}/model.engine",
+        "--skipInference",
+        "--device=1",
+        "--memPoolSize=workspace:8192",
+        "--minShapes=image:1x3x256x256,input_ids:1x64,attention_mask:1x64",
+        "--optShapes=image:8x3x256x256,input_ids:8x64,attention_mask:8x64",
+        "--maxShapes=image:32x3x256x256,input_ids:32x64,attention_mask:32x64",
+        "--fp16",
+        "--timingCacheFile={root}/timing.cache"
+      ]
+    },
+    {
+      "name": "dynamic_batch_one_size",
+      "export": {
+        "schema": "khai.export.v1",
+        "model": "siglip2-pas",
+        "format": "onnx",
+        "opset_version": 17,
+        "batch_size": -1,
+        "source": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "producer": {
+          "package": "khai-pytorch",
+          "version": "0.1.0.dev0",
+          "libraries": {
+            "torch": "2.8.0",
+            "onnx": "1.18.0"
+          }
+        },
+        "graphs": [
+          {
+            "name": "model",
+            "file": {
+              "path": "model.onnx",
+              "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "size_bytes": 1
+            },
+            "external_data": [
+              {
+                "path": "model.onnx.data",
+                "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                "size_bytes": 1
+              }
+            ],
+            "inputs": [
+              {
+                "name": "image",
+                "dtype": "float32",
+                "shape": [
+                  "batch",
+                  3,
+                  256,
+                  256
+                ],
+                "role": "image"
+              },
+              {
+                "name": "input_ids",
+                "dtype": "int64",
+                "shape": [
+                  "batch",
+                  64
+                ],
+                "role": "input_ids"
+              },
+              {
+                "name": "attention_mask",
+                "dtype": "int64",
+                "shape": [
+                  "batch",
+                  64
+                ],
+                "role": "attention_mask"
+              }
+            ],
+            "outputs": [
+              {
+                "name": "image_embedding",
+                "dtype": "float32",
+                "shape": [
+                  "batch",
+                  1152
+                ],
+                "role": "embedding"
+              },
+              {
+                "name": "text_embedding",
+                "dtype": "float32",
+                "shape": [
+                  "batch",
+                  1152
+                ],
+                "role": "embedding"
+              },
+              {
+                "name": "logit_scale",
+                "dtype": "float32",
+                "shape": [
+                  1
+                ],
+                "role": "other"
+              },
+              {
+                "name": "logit_bias",
+                "dtype": "float32",
+                "shape": [
+                  1
+                ],
+                "role": "other"
+              }
+            ],
+            "preprocess": [
+              {
+                "kind": "image",
+                "input": "image",
+                "height": 256,
+                "width": 256,
+                "resize": "bilinear",
+                "antialias": true,
+                "color": "RGB",
+                "layout": "NCHW",
+                "normalize": {
+                  "in_graph": false,
+                  "scale": 0.00392156862745098,
+                  "mean": [
+                    0.5,
+                    0.5,
+                    0.5
+                  ],
+                  "std": [
+                    0.5,
+                    0.5,
+                    0.5
+                  ]
+                }
+              },
+              {
+                "kind": "text",
+                "input_ids": "input_ids",
+                "attention_mask": "attention_mask",
+                "tokenizer": "model_processor",
+                "max_length": 64,
+                "padding": "max_length",
+                "truncation": true
+              }
+            ],
+            "embeddings": [
+              {
+                "id": "siglip2-pas",
+                "output": "image_embedding",
+                "dim": 1152,
+                "normalized": true
+              },
+              {
+                "id": "siglip2-pas",
+                "output": "text_embedding",
+                "dim": 1152,
+                "normalized": true
+              }
+            ]
+          }
+        ],
+        "sidecars": [
+          {
+            "path": "model_processor/tokenizer.json",
+            "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+            "size_bytes": 1
+          }
+        ],
+        "quantization": null,
+        "validation": {
+          "onnx_checker": true
+        }
+      },
+      "config": {
+        "results_dir": null,
+        "gpu_id": 0,
+        "onnx_file": "{root}/model.onnx",
+        "trt_engine": "{root}/model.engine",
+        "timing_cache": null,
+        "batch_size": 4,
+        "verbose": false,
+        "tensorrt": {
+          "workspace_size": 1024,
+          "min_batch_size": 1,
+          "opt_batch_size": 1,
+          "max_batch_size": 16,
+          "layers_precision": [],
+          "data_type": "fp32"
+        }
+      },
+      "executable": "/usr/src/tensorrt/bin/trtexec",
+      "argv": [
+        "/usr/src/tensorrt/bin/trtexec",
+        "--onnx={root}/model.onnx",
+        "--saveEngine={root}/model.engine",
+        "--skipInference",
+        "--device=0",
+        "--memPoolSize=workspace:1024",
+        "--minShapes=image:4x3x256x256,input_ids:4x64,attention_mask:4x64",
+        "--optShapes=image:4x3x256x256,input_ids:4x64,attention_mask:4x64",
+        "--maxShapes=image:4x3x256x256,input_ids:4x64,attention_mask:4x64"
+      ],
+      "argv_plan": [
+        "/usr/src/tensorrt/bin/trtexec",
+        "--onnx={root}/model.onnx",
+        "--saveEngine={root}/model.engine",
+        "--skipInference",
+        "--device=0",
+        "--memPoolSize=workspace:1024",
+        "--minShapes=image:1x3x256x256,input_ids:1x64,attention_mask:1x64",
+        "--optShapes=image:8x3x256x256,input_ids:8x64,attention_mask:8x64",
+        "--maxShapes=image:32x3x256x256,input_ids:32x64,attention_mask:32x64"
+      ]
+    },
+    {
+      "name": "static_batch",
+      "export": {
+        "schema": "khai.export.v1",
+        "model": "siglip2-pas",
+        "format": "onnx",
+        "opset_version": 17,
+        "batch_size": 8,
+        "source": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "producer": {
+          "package": "khai-pytorch",
+          "version": "0.1.0.dev0",
+          "libraries": {
+            "torch": "2.8.0",
+            "onnx": "1.18.0"
+          }
+        },
+        "graphs": [
+          {
+            "name": "model",
+            "file": {
+              "path": "model.onnx",
+              "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "size_bytes": 1
+            },
+            "external_data": [
+              {
+                "path": "model.onnx.data",
+                "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                "size_bytes": 1
+              }
+            ],
+            "inputs": [
+              {
+                "name": "image",
+                "dtype": "float32",
+                "shape": [
+                  8,
+                  3,
+                  256,
+                  256
+                ],
+                "role": "image"
+              },
+              {
+                "name": "input_ids",
+                "dtype": "int64",
+                "shape": [
+                  8,
+                  64
+                ],
+                "role": "input_ids"
+              },
+              {
+                "name": "attention_mask",
+                "dtype": "int64",
+                "shape": [
+                  8,
+                  64
+                ],
+                "role": "attention_mask"
+              }
+            ],
+            "outputs": [
+              {
+                "name": "image_embedding",
+                "dtype": "float32",
+                "shape": [
+                  8,
+                  1152
+                ],
+                "role": "embedding"
+              },
+              {
+                "name": "text_embedding",
+                "dtype": "float32",
+                "shape": [
+                  8,
+                  1152
+                ],
+                "role": "embedding"
+              },
+              {
+                "name": "logit_scale",
+                "dtype": "float32",
+                "shape": [
+                  1
+                ],
+                "role": "other"
+              },
+              {
+                "name": "logit_bias",
+                "dtype": "float32",
+                "shape": [
+                  1
+                ],
+                "role": "other"
+              }
+            ],
+            "preprocess": [
+              {
+                "kind": "image",
+                "input": "image",
+                "height": 256,
+                "width": 256,
+                "resize": "bilinear",
+                "antialias": true,
+                "color": "RGB",
+                "layout": "NCHW",
+                "normalize": {
+                  "in_graph": false,
+                  "scale": 0.00392156862745098,
+                  "mean": [
+                    0.5,
+                    0.5,
+                    0.5
+                  ],
+                  "std": [
+                    0.5,
+                    0.5,
+                    0.5
+                  ]
+                }
+              },
+              {
+                "kind": "text",
+                "input_ids": "input_ids",
+                "attention_mask": "attention_mask",
+                "tokenizer": "model_processor",
+                "max_length": 64,
+                "padding": "max_length",
+                "truncation": true
+              }
+            ],
+            "embeddings": [
+              {
+                "id": "siglip2-pas",
+                "output": "image_embedding",
+                "dim": 1152,
+                "normalized": true
+              },
+              {
+                "id": "siglip2-pas",
+                "output": "text_embedding",
+                "dim": 1152,
+                "normalized": true
+              }
+            ]
+          }
+        ],
+        "sidecars": [
+          {
+            "path": "model_processor/tokenizer.json",
+            "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+            "size_bytes": 1
+          }
+        ],
+        "quantization": null,
+        "validation": {
+          "onnx_checker": true
+        }
+      },
+      "config": {
+        "results_dir": null,
+        "gpu_id": 0,
+        "onnx_file": "{root}/model.onnx",
+        "trt_engine": "{root}/model.engine",
+        "timing_cache": null,
+        "batch_size": 8,
+        "verbose": false,
+        "tensorrt": {
+          "workspace_size": 4096,
+          "min_batch_size": 1,
+          "opt_batch_size": 1,
+          "max_batch_size": 16,
+          "layers_precision": [],
+          "data_type": "fp32"
+        }
+      },
+      "executable": "/usr/src/tensorrt/bin/trtexec",
+      "argv": [
+        "/usr/src/tensorrt/bin/trtexec",
+        "--onnx={root}/model.onnx",
+        "--saveEngine={root}/model.engine",
+        "--skipInference",
+        "--device=0",
+        "--memPoolSize=workspace:4096"
+      ],
+      "argv_plan": [
+        "/usr/src/tensorrt/bin/trtexec",
+        "--onnx={root}/model.onnx",
+        "--saveEngine={root}/model.engine",
+        "--skipInference",
+        "--device=0",
+        "--memPoolSize=workspace:4096"
+      ]
+    },
+    {
+      "name": "layer_precisions_and_verbose",
+      "export": {
+        "schema": "khai.export.v1",
+        "model": "siglip2-pas",
+        "format": "onnx",
+        "opset_version": 17,
+        "batch_size": -1,
+        "source": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "producer": {
+          "package": "khai-pytorch",
+          "version": "0.1.0.dev0",
+          "libraries": {
+            "torch": "2.8.0",
+            "onnx": "1.18.0"
+          }
+        },
+        "graphs": [
+          {
+            "name": "model",
+            "file": {
+              "path": "model.onnx",
+              "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "size_bytes": 1
+            },
+            "external_data": [
+              {
+                "path": "model.onnx.data",
+                "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                "size_bytes": 1
+              }
+            ],
+            "inputs": [
+              {
+                "name": "image",
+                "dtype": "float32",
+                "shape": [
+                  "batch",
+                  3,
+                  256,
+                  256
+                ],
+                "role": "image"
+              },
+              {
+                "name": "input_ids",
+                "dtype": "int64",
+                "shape": [
+                  "batch",
+                  64
+                ],
+                "role": "input_ids"
+              },
+              {
+                "name": "attention_mask",
+                "dtype": "int64",
+                "shape": [
+                  "batch",
+                  64
+                ],
+                "role": "attention_mask"
+              }
+            ],
+            "outputs": [
+              {
+                "name": "image_embedding",
+                "dtype": "float32",
+                "shape": [
+                  "batch",
+                  1152
+                ],
+                "role": "embedding"
+              },
+              {
+                "name": "text_embedding",
+                "dtype": "float32",
+                "shape": [
+                  "batch",
+                  1152
+                ],
+                "role": "embedding"
+              },
+              {
+                "name": "logit_scale",
+                "dtype": "float32",
+                "shape": [
+                  1
+                ],
+                "role": "other"
+              },
+              {
+                "name": "logit_bias",
+                "dtype": "float32",
+                "shape": [
+                  1
+                ],
+                "role": "other"
+              }
+            ],
+            "preprocess": [
+              {
+                "kind": "image",
+                "input": "image",
+                "height": 256,
+                "width": 256,
+                "resize": "bilinear",
+                "antialias": true,
+                "color": "RGB",
+                "layout": "NCHW",
+                "normalize": {
+                  "in_graph": false,
+                  "scale": 0.00392156862745098,
+                  "mean": [
+                    0.5,
+                    0.5,
+                    0.5
+                  ],
+                  "std": [
+                    0.5,
+                    0.5,
+                    0.5
+                  ]
+                }
+              },
+              {
+                "kind": "text",
+                "input_ids": "input_ids",
+                "attention_mask": "attention_mask",
+                "tokenizer": "model_processor",
+                "max_length": 64,
+                "padding": "max_length",
+                "truncation": true
+              }
+            ],
+            "embeddings": [
+              {
+                "id": "siglip2-pas",
+                "output": "image_embedding",
+                "dim": 1152,
+                "normalized": true
+              },
+              {
+                "id": "siglip2-pas",
+                "output": "text_embedding",
+                "dim": 1152,
+                "normalized": true
+              }
+            ]
+          }
+        ],
+        "sidecars": [
+          {
+            "path": "model_processor/tokenizer.json",
+            "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+            "size_bytes": 1
+          }
+        ],
+        "quantization": null,
+        "validation": {
+          "onnx_checker": true
+        }
+      },
+      "config": {
+        "results_dir": null,
+        "gpu_id": 0,
+        "onnx_file": "{root}/model.onnx",
+        "trt_engine": "{root}/model.engine",
+        "timing_cache": null,
+        "batch_size": -1,
+        "verbose": true,
+        "tensorrt": {
+          "workspace_size": 1024,
+          "min_batch_size": 1,
+          "opt_batch_size": 1,
+          "max_batch_size": 16,
+          "layers_precision": [
+            "/vision_model/head/*:fp32"
+          ],
+          "data_type": "fp16"
+        }
+      },
+      "executable": "/usr/src/tensorrt/bin/trtexec",
+      "argv": [
+        "/usr/src/tensorrt/bin/trtexec",
+        "--onnx={root}/model.onnx",
+        "--saveEngine={root}/model.engine",
+        "--skipInference",
+        "--device=0",
+        "--memPoolSize=workspace:1024",
+        "--minShapes=image:1x3x256x256,input_ids:1x64,attention_mask:1x64",
+        "--optShapes=image:1x3x256x256,input_ids:1x64,attention_mask:1x64",
+        "--maxShapes=image:16x3x256x256,input_ids:16x64,attention_mask:16x64",
+        "--fp16",
+        "--precisionConstraints=obey",
+        "--layerPrecisions=/vision_model/head/*:fp32",
+        "--verbose"
+      ]
+    }
+  ],
+  "argv_plan_note": "argv_plan: the command the plan builds since the batch profile reads export.json's dimensions (the upgrade's {min,opt,max}); argv stays the model stack's recorded command for the same options"
+}

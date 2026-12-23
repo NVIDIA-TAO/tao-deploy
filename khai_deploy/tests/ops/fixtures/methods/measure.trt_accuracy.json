@@ -1,0 +1,21 @@
+{
+  "defaults": {
+    "batch": 32
+  },
+  "schema": {
+    "additionalProperties": false,
+    "description": "Scoring a TensorRT engine: run it on the request's dataset, ``batch`` samples at a time, and score\nthe predictions with the task's shared evaluation.",
+    "properties": {
+      "batch": {
+        "minimum": 1,
+        "title": "Batch",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "batch"
+    ],
+    "title": "TrtAccuracy",
+    "type": "object"
+  }
+}

@@ -1,0 +1,39 @@
+# The metric definitions this image reports that no task contract declares (khai.cv.metric-definition.v1
+# documents): the engine measurements `measure.trt_latency` writes into a DeploymentCheck's `measured`,
+# read by `task: system` KPI guards. The host publishes them under `capabilities.metrics` and joins them
+# over the site's describe documents; a `metrics:` list in gear.yaml declares the same for a gear home.
+- id: latency_ms
+  description: Median engine latency over the timed runs, on the deployment target.
+  direction: minimize
+  unit: ms
+  aggregation: median of the timed runs' batch latencies; summed over a multi-graph engine's graphs
+  bounds: [0, null]
+  concern: system
+- id: latency_p95_ms
+  description: 95th-percentile engine latency over the timed runs, on the deployment target.
+  direction: minimize
+  unit: ms
+  aggregation: p95 of the timed runs' batch latencies
+  bounds: [0, null]
+  concern: system
+- id: throughput_per_s
+  description: Samples per second one engine serves at the timed batch size.
+  direction: maximize
+  unit: samples/s
+  aggregation: batch size over the median batch latency
+  bounds: [0, null]
+  concern: system
+- id: memory_mb
+  description: Device memory an engine's timed run allocates, in MiB.
+  direction: minimize
+  unit: MiB
+  aggregation: maximum free-memory drop while all engines stay resident
+  bounds: [0, null]
+  concern: system
+- id: engine_mb
+  description: Serialized engine size on disk, in MiB.
+  direction: minimize
+  unit: MiB
+  aggregation: engine file size
+  bounds: [0, null]
+  concern: system

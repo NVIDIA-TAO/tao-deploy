@@ -1,41 +1,49 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""Run a TensorRT engine: deserialize it, make one execution context, bind I/O buffers for one batch and
-enqueue runs on a stream (``execute_async_v3``).
-
-An engine is built with at most one dynamic axis, the batch (``trt.builder``): ``prepare(batch)`` sets every
-dynamic input to that batch (within its profile) and binds an input and output buffer per tensor. Inputs are
-fed as NumPy arrays of the engine's element types and shapes; ``synthetic_inputs`` makes such arrays when only
-the shapes matter (timing). Use inside a CUDA context (``ops.cuda.context``); ``close`` (or the ``with``
-block) frees the buffers and the engine.
+"""A built engine, loaded with this worker's TensorRT: the proof that it runs where it was built, and what
+the engine says of itself. The caller holds the GPU's CUDA context (``ops.cuda.context.cuda_context``).
 """
-import logging
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 import numpy as np
+from khai.core.cv.api import ErrorCode
+from khai.core.cv.api import KhaiError, ValidationError
 
-from khai.core.cv.vocab import ErrorCode
-from khai.core.errors import KhaiError, ValidationError
 from khai_deploy.ops.cuda.context import CudaContext
 from khai_deploy.ops.cuda.memory import Buffer
 from khai_deploy.ops.trt import runtime
-from khai_deploy.ops.trt.inspect import EngineTensorInfo, device_memory_bytes, io_tensors
+from khai_deploy.ops.trt.inspect import (
+    EngineTensorInfo,
+    device_memory_bytes,
+    io_tensors,
+)
 
-LOG = logging.getLogger(__name__)
+
+def layer_count(path: Path) -> int:
+    """The number of layers of the engine at ``path``; ``KhaiError`` (``op_failed``) with TensorRT's recent
+    errors when this worker's TensorRT cannot load it.
+    """
+    trt = runtime.tensorrt()
+    log = runtime.logger()
+    log.clear()
+    engine = trt.Runtime(log).deserialize_cuda_engine(path.read_bytes())
+    if engine is None:
+        raise KhaiError(ErrorCode.OP_FAILED.value,
+                        f"TensorRT cannot load the engine it built ({path.name}): " + " | ".join(log.errors()))
+    return engine.num_layers
 
 
 class EngineRunner:
-    """One deserialized engine, its execution context and, once prepared, its I/O buffers for one batch."""
+    """A deserialized engine and its context/buffers; close before leaving the CUDA context."""
 
     def __init__(self, serialized: bytes, context: CudaContext, name: str = "engine") -> None:
-        """Deserialize ``serialized`` in ``context``; ``invalid_arguments`` (with TensorRT's errors) when this
-        TensorRT cannot load it (another TensorRT version, another GPU, not an engine).
-        """
         trt, logger = runtime.tensorrt(), runtime.logger()
         logger.clear()
         self.name, self.cuda = name, context.cuda
-        self.engine = trt.Runtime(logger).deserialize_cuda_engine(serialized)
+        self.runtime = trt.Runtime(logger)
+        self.engine = self.runtime.deserialize_cuda_engine(serialized)
         if self.engine is None:
             errors = "; ".join(logger.errors()) or "no error was reported"
             raise ValidationError(ErrorCode.INVALID_ARGUMENTS.value, f"TensorRT cannot load {name}: {errors}")
@@ -46,38 +54,36 @@ class EngineRunner:
         self.buffers: dict[str, Buffer] = {}
         self.batch: int | None = None
 
-    def __enter__(self) -> "EngineRunner":
+    def __enter__(self) -> "EngineRunner":  # noqa: PYI034 - Python 3.10 has no typing.Self
         return self
 
-    def __exit__(self, *exc: Any) -> None:
+    def __exit__(self, *exc: object) -> None:
         self.close()
 
     @property
     def inputs(self) -> list[EngineTensorInfo]:
-        """The engine's inputs, in its order."""
+        """Inputs in engine order."""
         return [tensor for tensor in self.tensors if tensor.mode == "input"]
 
     @property
     def outputs(self) -> list[EngineTensorInfo]:
-        """The engine's outputs, in its order."""
+        """Outputs in engine order."""
         return [tensor for tensor in self.tensors if tensor.mode == "output"]
 
     @property
     def device_memory_bytes(self) -> int:
-        """The device memory the execution context takes besides the weights."""
+        """Execution-context memory besides weights."""
         return device_memory_bytes(self.engine)
 
     def batch_range(self) -> tuple[int, int] | None:
-        """The smallest and largest batch the engine runs (its dynamic inputs' profile); None for a static engine."""
+        """Dynamic inputs' common batch limits, or None for a static engine."""
         ranges = {(tensor.profile[0][0], tensor.profile[2][0]) for tensor in self.inputs if tensor.profile}
         if len(ranges) > 1:
             raise KhaiError(ErrorCode.OP_FAILED.value, f"{self.name}: its inputs have different batch ranges {ranges}")
         return next(iter(ranges), None)
 
     def prepare(self, batch: int) -> None:
-        """Set every dynamic input to ``batch`` and bind a buffer per tensor (replacing earlier ones).
-        ``invalid_arguments`` for a batch outside the engine's profile, or another than a static engine's.
-        """
+        """Set input shapes and allocate/bind I/O, refusing an unsupported batch."""
         limits = self.batch_range()
         if limits is not None and not limits[0] <= batch <= limits[1]:
             raise ValidationError(ErrorCode.INVALID_ARGUMENTS.value,
@@ -93,22 +99,20 @@ class EngineRunner:
         trt = runtime.tensorrt()
         for tensor in self.tensors:
             shape = tuple(self.execution.get_tensor_shape(tensor.name))
-            if -1 in shape:
+            if any(size < 0 for size in shape):
                 raise KhaiError(ErrorCode.OP_FAILED.value, f"{self.name}: {tensor.name} {shape} is not resolved")
             dtype = trt.nptype(self.engine.get_tensor_dtype(tensor.name))
             buffer = self.buffers[tensor.name] = Buffer(self.cuda, shape, dtype)
-            self.execution.set_tensor_address(tensor.name, buffer.address)
+            if self.execution.set_tensor_address(tensor.name, buffer.address) is False:
+                raise KhaiError(ErrorCode.OP_FAILED.value, f"{self.name}: cannot bind {tensor.name}")
         self.batch = batch
 
     def feed(self, inputs: Mapping[str, np.ndarray], stream: Any) -> None:
-        """Copy ``inputs`` (every engine input by name, of its prepared shape and element type) to the device
-        on ``stream``; ``invalid_arguments`` for a missing input or another shape or element type.
-        """
+        """Upload every input at its prepared shape and dtype."""
         self._require_prepared()
         for tensor in self.inputs:
             if tensor.name not in inputs:
-                raise ValidationError(ErrorCode.INVALID_ARGUMENTS.value,
-                                      f"{self.name}: no value for input {tensor.name}")
+                raise ValidationError(ErrorCode.INVALID_ARGUMENTS.value, f"{self.name}: no value for input {tensor.name}")
             value, buffer = np.asarray(inputs[tensor.name]), self.buffers[tensor.name]
             if value.shape != buffer.host.shape or value.dtype != buffer.host.dtype:
                 raise ValidationError(
@@ -120,13 +124,14 @@ class EngineRunner:
             buffer.upload(stream)
 
     def enqueue(self, stream: Any) -> None:
-        """Enqueue one run on ``stream`` (the inputs as last fed); ``op_failed`` when TensorRT refuses it."""
+        """Launch one run with the last uploaded inputs."""
+        self._require_prepared()
         if not self.execution.execute_async_v3(stream.handle):
             errors = "; ".join(runtime.logger().errors()) or "no error was reported"
             raise KhaiError(ErrorCode.OP_FAILED.value, f"TensorRT could not run {self.name}: {errors}")
 
     def run(self, inputs: Mapping[str, np.ndarray], stream: Any) -> dict[str, np.ndarray]:
-        """Feed ``inputs``, run once and return copies of the outputs by name."""
+        """Upload, execute, download and return owned output copies."""
         self.feed(inputs, stream)
         self.enqueue(stream)
         for tensor in self.outputs:
@@ -135,9 +140,7 @@ class EngineRunner:
         return {tensor.name: self.buffers[tensor.name].host.copy() for tensor in self.outputs}
 
     def synthetic_inputs(self, seed: int = 0) -> dict[str, np.ndarray]:
-        """Inputs of the prepared batch's shapes and the engine's element types, for timing: uint8 images over
-        0..255, 0 / 1 for integer and boolean inputs (always valid token ids and masks), standard normal floats.
-        """
+        """Timing inputs: uint8 pixels, 0/1 integers and masks, standard-normal floats."""
         self._require_prepared()
         rng, values = np.random.default_rng(seed), {}
         for tensor in self.inputs:
@@ -151,9 +154,9 @@ class EngineRunner:
         return values
 
     def close(self) -> None:
-        """Free the buffers, the execution context and the engine."""
+        """Release buffers, then the execution context, engine and runtime in lifetime order."""
         self._free()
-        self.execution = self.engine = None
+        self.execution = self.engine = self.runtime = None
 
     def _free(self) -> None:
         for buffer in self.buffers.values():

@@ -1,0 +1,7 @@
+# Deliberate mentions: the names the packages had before the split, kept verbatim in prose and
+# the migration documentation.
+khai.harness.cv.runner.gears.model_gear.deploy
+khai_core.cv
+khai_harness.cv
+khai.gears
+khai.stacks

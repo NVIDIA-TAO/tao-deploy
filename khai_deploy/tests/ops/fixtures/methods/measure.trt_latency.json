@@ -1,0 +1,48 @@
+{
+  "defaults": {
+    "batch": 1,
+    "combine": "sum",
+    "timed_runs": 100,
+    "use_samples": false,
+    "warmup_runs": 10
+  },
+  "schema": {
+    "additionalProperties": false,
+    "description": "Timing a TensorRT engine on the deploy worker's GPU: untimed warm-up runs, then timed runs (CUDA\nevents) at ``batch``; ``use_samples`` feeds samples of the request's dataset instead of inputs of the\nengine's shapes and types.",
+    "properties": {
+      "batch": {
+        "minimum": 1,
+        "title": "Batch",
+        "type": "integer"
+      },
+      "combine": {
+        "minLength": 1,
+        "title": "Combine",
+        "type": "string"
+      },
+      "timed_runs": {
+        "minimum": 1,
+        "title": "Timed Runs",
+        "type": "integer"
+      },
+      "use_samples": {
+        "title": "Use Samples",
+        "type": "boolean"
+      },
+      "warmup_runs": {
+        "minimum": 1,
+        "title": "Warmup Runs",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "warmup_runs",
+      "timed_runs",
+      "batch",
+      "use_samples",
+      "combine"
+    ],
+    "title": "TrtLatency",
+    "type": "object"
+  }
+}

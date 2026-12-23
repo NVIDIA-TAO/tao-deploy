@@ -17,9 +17,14 @@ LABEL ai.nvidia.khai.container-contract="${KHAI_CONTAINER_CONTRACT}" \
 
 WORKDIR /opt/khai
 COPY dist/*.whl /wheels/
+# pycuda is the ops' CUDA layer (compile reads the GPU's hardware profile through it). It builds against the
+# base's CUDA toolkit, so the image installs the cuda extra, which the Makefile's image-dev installs the same.
 RUN pip install --no-cache-dir --find-links /wheels "khai-deploy[ops,cuda]"
 
-ENV KHAI_STACK=deploy
+# KHAI_STACK: the stacks whose operations this image runs; KHAI_DECLARES: the stack whose gear
+# declarations (step types, components, workflows) its describe document carries: its own repo's.
+ENV KHAI_STACK=deploy \
+    KHAI_DECLARES=deploy
 
 ARG KHAI_UID=1000
 RUN (id -u ${KHAI_UID} >/dev/null 2>&1 || useradd --create-home --uid ${KHAI_UID} khai) \

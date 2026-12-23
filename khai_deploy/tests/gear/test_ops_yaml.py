@@ -1,75 +1,70 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""ops.yaml's entries check out against the code: the schema, the component ids the catalog and
-JOB_COMPONENTS know, the operation each component runs as, the request keys the builders send (the
-deployment steps are khai's, ``khai.harness.cv.runner.gears.model_gear.deploy``), and — when khai.op
-is importable — the describe tables."""
-import ast
+"""ops.yaml's entries check out against this image's own declarations: the schema, the
+component ids ``gear/components.yaml`` declares (and the two the gear's home image declares for
+this image's step types), the operation each component runs as, the request keys the steps send
+(their ``build`` lists in ``gear/steps.yaml``), and — when khai.op is importable — the describe
+tables. Nothing here reads a rules package of tao-khai."""
 import importlib.util
-import unittest
 from pathlib import Path
 
 import pytest
 import yaml
-
-from khai.core.cv.vocab import ComponentId, Operation
-from khai.harness.cv.runner.compose import JOB_COMPONENTS
-from khai.harness.cv.runner.gears import model_gear as gear
+from khai.core.cv.vocab import Operation
+from khai_deploy.contracts import OPERATIONS
+from khai.core.cv.workflows.declarations import load_components
 from khai.op.container import describe
 
 PACKAGE = Path(__file__).resolve().parents[2]  # khai_deploy/
-OPS = yaml.safe_load((PACKAGE / "skills" / "khai-model-gear-deploy" / "references" / "ops.yaml").read_text())["ops"]
-PATTERNS = ("analyze.<model>.<task>", "mine.<model>")
+OPS = yaml.safe_load((PACKAGE / ".agents" / "skills" / "khai-model-gear-deploy" / "references" / "ops.yaml").read_text())["ops"]
+# the step types this image declares (``gear/steps.yaml``): ``started_by`` names them
+GEAR_STEPS = yaml.safe_load((PACKAGE / "gear" / "steps.yaml").read_text())
+# the components this image runs (``gear/components.yaml``), each with its operation
+COMPONENTS = load_components(PACKAGE / "gear")
+# The components this image's step types call and the gear's home image (tao-pytorch) runs and
+# declares: component -> the operation its Job runs as.
+HOME_IMAGE = {"student.evaluate": "measure"}
+# The step types the home image lays out (``layout``): their requests are checked in its suite.
+HOME_LAYOUTS = {"student_eval"}
 
 
 def test_every_entry_has_the_full_schema():
     for entry in OPS:
         for key in ("name", "summary", "stack", "started_by", "components", "inputs", "outputs", "methods"):
             assert key in entry, (entry.get("name"), key)
-        assert entry["name"] in {member.value for member in Operation}
-        assert set(entry["started_by"]) <= set(gear.STEPS)
+        assert entry["name"] in {member.value for member in Operation} | OPERATIONS
+        assert set(entry["started_by"]) <= set(GEAR_STEPS)
 
 
-def test_every_component_is_a_catalog_id_or_the_two_documented_patterns():
-    known = {member.value for member in ComponentId}
+def test_every_component_is_one_this_image_or_the_home_image_declares():
+    assert not set(COMPONENTS) & set(HOME_IMAGE)
     for entry in OPS:
         for component in entry["components"]:
-            assert component in known or component in PATTERNS, (entry["name"], component)
+            assert component in COMPONENTS or component in HOME_IMAGE, (entry["name"], component)
 
 
 def test_every_component_runs_as_the_entry_operation():
-    neighbour_selector = Operation.MINE   # compose.py's Target for the pool selector
+    """The operation is the one the component's declaration names; an entry of the home image's
+    components is the home image's stack's."""
     for entry in OPS:
         for component in entry["components"]:
-            member = ComponentId(component) if component in {m.value for m in ComponentId} else None
-            if member is None:
-                continue
-            if member.value == "select.annotated.embedding-neighbors":
-                assert entry["name"] == neighbour_selector.value, (entry["name"], component)
-                continue
-            assert member in JOB_COMPONENTS, (entry["name"], component)
-            assert JOB_COMPONENTS[member][1].value == entry["name"], (entry["name"], component)
+            declared = COMPONENTS[component]["operation"] if component in COMPONENTS else HOME_IMAGE[component]
+            assert declared == entry["name"], (entry["name"], component)
+        home = {component in HOME_IMAGE for component in entry["components"]}
+        assert home == {entry["stack"] != "deploy"}, entry["name"]
 
 
-def test_the_request_keys_the_builders_send_are_inputs():
-    """The keys a builder puts in the request are the entry's inputs (where a step can be laid out)."""
-    steps_source = Path(gear.__file__).parent / "deploy.py"  # the model gear's deployment steps
-    tree = ast.parse(steps_source.read_text())
-    skips = []
+def test_the_request_keys_the_steps_send_are_inputs():
+    """Every key a step's ``build`` list sends is one of the entry's inputs (a step the home
+    image lays out is checked there)."""
+    checked = set()
     for entry in OPS:
-        for step in entry["started_by"]:
-            builder = next((n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == step), None)
-            if builder is None:
-                skips.append(step); continue
-            keys = set()
-            for node in ast.walk(builder):
-                if isinstance(node, ast.Dict):
-                    for k in node.keys:
-                        if isinstance(k, ast.Constant) and isinstance(k.value, str):
-                            keys.add(k.value)
-            keys.discard("schema_version")
-            missing = keys - set(entry["inputs"])
-            assert not missing or entry["inputs"], (step, missing)
+        for name in set(entry["started_by"]) - HOME_LAYOUTS:
+            sent = {key for built in GEAR_STEPS[name]["build"] for key in built["request"]}
+            assert sent and sent <= set(entry["inputs"]), (name, sorted(sent - set(entry["inputs"])))
+            checked.add(name)
+    assert checked == {"check_deployment", "compile"}
+    assert HOME_LAYOUTS == {name for name, step in GEAR_STEPS.items() if "layout" in step}
 
 
 def _describe():
@@ -81,7 +76,7 @@ def _describe():
 def test_the_entries_match_what_the_installed_stacks_describe():
     try:
         document = _describe()
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - whatever stops describe() here is this environment's limit
         pytest.skip(f"describe() cannot complete here ({e}); checked in the ops environment")
     if document is None:
         pytest.skip("khai.op is not importable here")

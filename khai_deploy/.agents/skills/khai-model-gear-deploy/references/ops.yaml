@@ -1,0 +1,23 @@
+# The ops this gear package starts as Jobs. tests/gear/test_ops_yaml.py checks it against the builders and
+# against `khai-op describe`. measure_students is not built and starts nothing.
+ops:
+  - name: measure
+    summary: Measure compiled TensorRT engines using synthetic inputs and judge system guards.
+    # student_eval delegates checkpoint scoring to the home image's layout, not this image.
+    # trt_latency refuses dataset-backed timing (use_samples).
+    stack: deploy
+    started_by: [check_deployment]
+    components: [student.check-deployment]
+    inputs: [schema_version, model, compiled, deployment, guards, graphs, dataset, dataset_role, method]
+    outputs: [holds, measured, target, method, checkpoint]
+    methods: [trt_accuracy, trt_latency]
+  - name: compile
+    summary: Build an engine for the deployment target from each graph of the chosen student's export.
+    stack: deploy
+    started_by: [compile]
+    components: [student.compile]
+    # CompileRequest: the step sends the exported slot (the export step's whole result) and the deployment;
+    # graphs (default every graph) and timing_cache are optional, and the step sends neither.
+    inputs: [schema_version, model, exported, deployment, graphs, timing_cache]
+    outputs: [engines, checkpoint, precision, hardware, timing_cache]   # Compiled: the engine slot reads it whole
+    methods: [tensorrt]                      # built: trtexec per exported graph (the method takes a CompileRequest)

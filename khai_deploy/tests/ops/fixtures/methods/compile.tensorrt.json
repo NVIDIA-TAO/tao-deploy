@@ -1,0 +1,94 @@
+{
+  "defaults": {
+    "batch": {
+      "max": 32,
+      "min": 1,
+      "opt": 8
+    },
+    "hardware_compatibility": "none",
+    "optimization_level": 3,
+    "strict_precision": true,
+    "timing_cache": true,
+    "workspace_mb": 8192
+  },
+  "schema": {
+    "$defs": {
+      "BatchRange": {
+        "additionalProperties": false,
+        "description": "The batch sizes an engine is built for: the smallest, the one it is tuned for and the largest.",
+        "properties": {
+          "max": {
+            "minimum": 1,
+            "title": "Max",
+            "type": "integer"
+          },
+          "min": {
+            "minimum": 1,
+            "title": "Min",
+            "type": "integer"
+          },
+          "opt": {
+            "minimum": 1,
+            "title": "Opt",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "min",
+          "opt",
+          "max"
+        ],
+        "title": "BatchRange",
+        "type": "object"
+      },
+      "HardwareCompatibility": {
+        "description": "Where an engine may run besides the GPU architecture it was built on (TensorRT's hardware\ncompatibility level).",
+        "enum": [
+          "none",
+          "ampere_plus"
+        ],
+        "title": "HardwareCompatibility",
+        "type": "string"
+      }
+    },
+    "additionalProperties": false,
+    "description": "TensorRT engine build: the builder workspace and optimization level, the batch range of the dynamic\nbatch axis (the only dynamic axis an engine takes), where else the engine may run, whether a timing\ncache is kept, and whether a deployment precision other than the export's fails the build. A quantized\nexport is built strongly typed (the graph's types decide each layer's precision); an unquantized one in\nFP32, or lowered to FP16 by the builder when the deployment asks for FP16 and ``strict_precision`` is\nfalse.",
+    "properties": {
+      "batch": {
+        "$ref": "#/$defs/BatchRange"
+      },
+      "hardware_compatibility": {
+        "$ref": "#/$defs/HardwareCompatibility"
+      },
+      "optimization_level": {
+        "maximum": 5,
+        "minimum": 0,
+        "title": "Optimization Level",
+        "type": "integer"
+      },
+      "strict_precision": {
+        "title": "Strict Precision",
+        "type": "boolean"
+      },
+      "timing_cache": {
+        "title": "Timing Cache",
+        "type": "boolean"
+      },
+      "workspace_mb": {
+        "minimum": 1,
+        "title": "Workspace Mb",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "workspace_mb",
+      "optimization_level",
+      "batch",
+      "hardware_compatibility",
+      "timing_cache",
+      "strict_precision"
+    ],
+    "title": "TensorRT",
+    "type": "object"
+  }
+}

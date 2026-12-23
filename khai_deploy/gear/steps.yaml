@@ -1,0 +1,207 @@
+# The model gear's step types this image runs (khai.cv.step-type declarations): each entry is
+# a step type's kind, operation, summary, options, roles, needs/gives and how it becomes Jobs:
+# a build list, or layout, the decision the gear's home image (tao-pytorch) answers. The host
+# installs them from this image's describe document (capabilities.gears). A step type may call a
+# component another image runs and declares: student.evaluate of student_eval's layout takes a
+# checkpoint in the home image; student.check-deployment measures compiled engines here.
+check_deployment:
+  gear: model_gear
+  kind: deployment-checker
+  operation: measure
+  summary: Measure compiled engines on the deployment worker with synthetic inputs;
+    ends the run when the system guards hold.
+  options:
+    deployment:
+      type: deployment
+      configurable: true
+      required: true
+  needs:
+  - engine
+  build:
+  - when:
+      $state: kpi
+      path:
+      - guards
+    component: student.check-deployment
+    request:
+      schema_version: 1
+      model:
+        $binding: model
+      compiled:
+        $slot: engine
+      deployment:
+        $option: deployment
+      guards:
+        $state: kpi
+        path:
+        - guards
+    stop_if:
+    - path:
+      - holds
+      equals: true
+      cause: deployment_met
+  - when:
+      $not:
+        $state: kpi
+        path:
+        - guards
+    component: student.check-deployment
+    request:
+      schema_version: 1
+      model:
+        $binding: model
+      compiled:
+        $slot: engine
+      deployment:
+        $option: deployment
+      guards: []
+    stop_if:
+    - path:
+      - holds
+      equals: true
+      cause: deployment_met
+measure_students:
+  gear: model_gear
+  kind: deployment-checker
+  operation: measure
+  summary: Profile every candidate on the deployment target before any training; drops
+    those that cannot meet the limits.
+  options:
+    deployment:
+      type: deployment
+      configurable: true
+      required: true
+  needs:
+  - students
+  gives:
+  - students
+student_eval:
+  gear: model_gear
+  kind: student-evaluator
+  operation: evaluate
+  summary: Score students with the task's shared evaluation and measure them on the
+    deployment target (Pareto inputs).
+  options:
+    of:
+      type: slot
+      choices:
+      - students
+      - student
+      default: students
+    role:
+      type: role
+      default: proxy
+    deployment:
+      type: deployment
+      configurable: true
+      required: true
+  roles:
+  - role
+  needs:
+  - '{of}'
+  gives:
+  - scores
+  layout: model.student_eval.layout
+compile:
+  gear: model_gear
+  kind: compiler
+  operation: compile
+  summary: 'Build an engine per exported graph for the deployment target (TensorRT,
+    strongly typed: the export''s precision), on the target''s GPU; writes engine.json
+    (khai.engine.v1) beside each engine.'
+  options:
+    deployment:
+      type: deployment
+      configurable: true
+      required: true
+  needs:
+  - exported
+  gives:
+  - engine
+  build:
+  - component: student.compile
+    request:
+      schema_version: 1
+      model:
+        $binding: model
+      exported:
+        $slot: exported
+      deployment:
+        $option: deployment
+    give:
+      engine: []
+engine_eval:
+  gear: model_gear
+  kind: engine-evaluator
+  operation: evaluate
+  summary: Infer a compiled engine on a dataset role's images (labels never leave the
+    sealed snapshot's staging) and score the predictions with the task's staged
+    scorer bundle — the engine-side counterpart of student_eval.
+  options:
+    role:
+      type: role
+      default: proxy
+    deployment:
+      type: deployment
+      configurable: true
+      required: true
+  roles:
+  - role
+  needs:
+  - engine
+  - exported
+  gives:
+  - evaluation
+  - predictions
+  build:
+  - id: infer
+    component: student.engine-eval
+    request:
+      schema_version: 1
+      model:
+        $binding: model
+      task:
+        $binding: spec.task_profile
+      compiled:
+        $slot: engine
+      exported:
+        $slot: exported
+      unlabeled_dataset:
+        $dataset:
+          $option: role
+      dataset_role:
+        $option: role
+      kpi:
+        $state: kpi
+      method:
+        name: trt_accuracy
+    give:
+      predictions:
+      - predictions
+  - capability: evaluate_predictions
+    of: task
+    request:
+      schema_version: 1
+      task:
+        $binding: spec.task_profile
+      dataset:
+        $dataset:
+          $option: role
+      dataset_role:
+        $option: role
+      predictions:
+        $slot: predictions
+      task_options:
+        $state: scoring
+      binding_digest:
+        $binding: fingerprint
+      checkpoint:
+        $slot: engine
+        path: [checkpoint]
+    give:
+      evaluation: []
+
+# The gear's private slots (the engine's slots and the exchange slots' kinds are tao-khai's
+# SLOT_KINDS): slot name -> kind id (<owner>/<name>@<major>).
+slots:
+  engine: tao-deploy/engine@1

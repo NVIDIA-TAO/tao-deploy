@@ -9,9 +9,9 @@ from collections import deque
 from types import ModuleType
 from typing import Any
 
-from khai.core.cv.loading import optional_module
-from khai.core.cv.vocab import ErrorCode
-from khai.core.errors import CapabilityError
+from khai.core.cv.api import optional_module
+from khai.core.cv.api import ErrorCode
+from khai.core.cv.api import CapabilityError
 
 LOG = logging.getLogger(__name__)
 KEPT_ERRORS = 20  # the recent TensorRT errors a typed failure quotes

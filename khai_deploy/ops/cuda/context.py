@@ -13,9 +13,9 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from types import ModuleType
 
-from khai.core.cv.loading import optional_module
-from khai.core.cv.vocab import ErrorCode
-from khai.core.errors import CapabilityError
+from khai.core.cv.api import optional_module
+from khai.core.cv.api import ErrorCode
+from khai.core.cv.api import CapabilityError
 
 LOG = logging.getLogger(__name__)
 MIB = 1 << 20
@@ -53,6 +53,12 @@ class CudaContext:
         """The device's compute capability, ``"<major>.<minor>"``."""
         major, minor = self.cuda.Device(self.device).compute_capability()
         return f"{major}.{minor}"
+
+    @property
+    def cuda_version(self) -> str:
+        """The CUDA version the driver supports, ``"<major>.<minor>"`` (the driver reports ``1000 * major + 10 * minor``)."""
+        version = self.cuda.get_driver_version()
+        return f"{version // 1000}.{version % 1000 // 10}"
 
     def memory_mb(self) -> tuple[float, float]:
         """The device memory free and in total, in MiB, as the driver reports it now."""

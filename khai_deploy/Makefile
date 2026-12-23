@@ -1,14 +1,24 @@
 # khai-deploy: the deploy part of the model gear — gear rules for the host, ops for the deploy container.
-# tao-core is this repository's tao-core submodule (khai/tao-khai, pinned): TAO_CORE names it; its khai/
-# folder is the `khai` project.
-TAO_CORE ?= ../tao-core
-KHAI = $(TAO_CORE)/khai
+# tao-core is this repository's pinned submodule: TAO_KHAI names
+# the checkout; its khai/ folder is the `khai` project.
+ifdef TAO_CORE
+$(warning TAO_CORE is deprecated: use TAO_KHAI to name the tao-core checkout)
+TAO_KHAI ?= $(TAO_CORE)
+endif
+TAO_KHAI ?= ../tao-core
+KHAI = $(TAO_KHAI)/khai
+# Where dev/dev-ops get `khai` from: the editable sibling when its project file is there, else
+# the pinned git revision (KHAI_REF). KHAI_SPEC overrides both, e.g. a built wheel
+# 'dist/khai-<version>-py3-none-any.whl[op]'; KHAI_INDEX_URL adds an --extra-index-url.
+KHAI_REF ?= khai/refactor-v0.2
+KHAI_SPEC ?= $(if $(wildcard $(KHAI)/pyproject.toml),-e $(KHAI)[op],khai[op]@git+https://github.com/NVIDIA-TAO/tao-core.git@$(KHAI_REF)\#subdirectory=khai)
+KHAI_INDEX = $(if $(KHAI_INDEX_URL),--extra-index-url $(KHAI_INDEX_URL),)
 PY ?= python3.12
 VERSION_OF = sed -n 's/^version = "\(.*\)"/\1/p'
 CONTRACT_OF = sed -n 's/^CONTRACT_VERSION = \([0-9][0-9]*\).*/\1/p'
-# `make wheels` builds the wheels in place, from this checkout, so a package that is a symlink is packaged as the
-# checkout has it: with uv when it is installed, else with $(PY) and pip (UV= forces pip). KHAI_DEPLOY_IMAGE names
-# the image `make image` builds and `make image-check` checks, as in the container tests.
+# `make wheels` builds the wheels in place, from the checkouts: with uv when it is installed, else with $(PY)
+# and pip (UV= forces pip). KHAI_DEPLOY_IMAGE names the image `make image` builds and `make image-check`
+# checks, as in the container tests.
 UV := $(shell command -v uv 2>/dev/null)
 KHAI_DEPLOY_IMAGE ?= khai-deploy:dev
 
@@ -43,9 +53,6 @@ BASE_IMAGE ?= nvcr.io/nvidia/tensorrt:26.03-py3
 # (nvidia-ctk runtime configure --runtime=docker); with CDI only, GPUS='--device nvidia.com/gpu=all'.
 GPUS ?= --gpus all
 IMAGE_VENV = .venv-image
-# Test-only tools of image-dev, at TAO's pins (docker/requirements-dev.txt): onnx builds the gpu tests' tiny graphs.
-# NumPy stays the base image's (pinned to its version), as in the deploy image.
-IMAGE_TEST_TOOLS = onnx==1.21.0
 # Extra docker run options for image-shell/image-test, e.g. DOCKER_ARGS='-v /data:/data:ro'.
 DOCKER_ARGS ?=
 IN_IMAGE = docker run --rm $(TTY) $(GPUS) --shm-size 8g --user $$(id -u):$$(id -g) -e HOME=/tmp \
@@ -53,9 +60,8 @@ IN_IMAGE = docker run --rm $(TTY) $(GPUS) --shm-size 8g --user $$(id -u):$$(id -
 
 .PHONY: dev test lint wheels image image-check image-dev image-shell image-test
 dev:
-	@test -d $(KHAI) || { echo 'TAO_CORE has no khai/ folder (default ../tao-core): run git submodule update --init tao-core'; exit 1; }
 	uv venv --python 3.12 .venv
-	uv pip install --python .venv/bin/python -e "$(KHAI)[op]" -e ".[dev]"
+	uv pip install --python .venv/bin/python $(KHAI_SPEC) $(KHAI_INDEX) -e ".[dev]"
 
 test:
 	.venv/bin/python -m pytest
@@ -87,13 +93,12 @@ image-check:
 
 # Development on the base image itself (its TensorRT, CUDA, nvcc and Python), with the sources mounted:
 # image-dev makes $(IMAGE_VENV) once (the base's Python with its site-packages, so its TensorRT, plus
-# editable khai[op] and this project, pycuda built by the base's nvcc and the test tools); image-shell opens a shell
+# editable khai[op] and this project, and pycuda built by the base's nvcc); image-shell opens a shell
 # there; image-test runs pytest there, the gpu tests included (PYTEST_ARGS narrows it).
 image-dev:
-	@test -d $(KHAI) || { echo 'TAO_CORE has no khai/ folder (default ../tao-core): run git submodule update --init tao-core'; exit 1; }
+	@test -d $(KHAI) || { echo 'TAO_KHAI has no khai/ folder (default ../tao-core, the submodule): run git submodule update --init tao-core'; exit 1; }
 	$(IN_IMAGE) bash -c 'python3 -m venv --without-pip --system-site-packages $(IMAGE_VENV) && \
-		$(IMAGE_VENV)/bin/python -m pip install -q -e "/khai[op]" -e ".[dev,cuda]" $(IMAGE_TEST_TOOLS) \
-		"numpy==$$(python3 -c '"'"'import numpy; print(numpy.__version__)'"'"')"'
+		$(IMAGE_VENV)/bin/python -m pip install -q -e "/khai[op]" -e ".[dev,cuda]"'
 
 image-shell: TTY = -it
 image-shell:

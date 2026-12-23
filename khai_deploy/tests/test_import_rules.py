@@ -87,3 +87,19 @@ def test_nothing_uses_pycuda_autoinit():
         yield from (text for text in _strings(tree) if AUTOINIT in text)
 
     assert _offenders(("ops", "tests"), check) == []
+
+
+MODEL_IDS = ("siglip", "dinov3", "segformer", "oneformer", "mask-grounding-dino")
+
+
+def test_no_source_names_a_model_id():
+    """The deploy image compiles whatever export.json says: no catalog model id (nor a family prefix like
+    ``siglip``) may appear in its source — the export is the whole interface.
+    """
+    def check(tree):
+        yield from (text for text in _strings(tree) for model in MODEL_IDS if model in text)
+
+    offenders = _offenders(("ops",), check)
+    for source in (ROOT / "contracts.py", ROOT / "engine.py"):
+        offenders += [f"{source.name}: {item[:60]!r}" for item in check(ast.parse(source.read_text()))]
+    assert offenders == []
