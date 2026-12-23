@@ -53,7 +53,8 @@ On the deploy base image (`BASE_IMAGE`, default `nvcr.io/nvidia/tensorrt:26.03-p
 `.venv-image` once (the base's Python and TensorRT, editable `khai[op]` and this project, pycuda built by
 the base's nvcc); `make image-test` runs pytest there, the `gpu` tests included; `make image-shell` opens
 a shell. `GPUS` (default `--gpus all`, which needs Docker's nvidia runtime) can be
-`--device nvidia.com/gpu=all` where only CDI is set up.
+`--device nvidia.com/gpu=all` where only CDI is set up. On a Jetson, `--gpus` fails unless the nvidia
+runtime is named: `GPUS='--runtime nvidia --gpus all'`. The arm64 (Jetson Thor) build is in `README.md`.
 
 ## Licences
 

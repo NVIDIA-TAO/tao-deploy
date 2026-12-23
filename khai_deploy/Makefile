@@ -37,10 +37,12 @@ endef
 export IMAGE_CHECK
 CHECK_IMAGE = docker run --rm --network none --entrypoint python3 $(KHAI_DEPLOY_IMAGE) -c "$$IMAGE_CHECK"
 
-# The deploy image's base: its TensorRT, CUDA and Python are what the ops run on (x86_64 and DGX Spark).
+# The deploy image's base: its TensorRT, CUDA and Python are what the ops run on (x86_64, DGX Spark and,
+# with ARCH=arm64, Jetson Thor: README.md).
 BASE_IMAGE ?= nvcr.io/nvidia/tensorrt:26.03-py3
 # How Docker gives the container the GPUs: --gpus needs Docker's nvidia runtime
 # (nvidia-ctk runtime configure --runtime=docker); with CDI only, GPUS='--device nvidia.com/gpu=all'.
+# On a Jetson, --gpus fails unless the nvidia runtime is named: GPUS='--runtime nvidia --gpus all'.
 GPUS ?= --gpus all
 IMAGE_VENV = .venv-image
 # Test-only tools of image-dev, at TAO's pins (docker/requirements-dev.txt): onnx builds the gpu tests' tiny graphs.
