@@ -19,7 +19,8 @@ ops:
     started_by: [compile]
     components: [student.compile]
     # CompileRequest: the step sends the exported slot (the export step's whole result) and the deployment;
-    # graphs (default every graph) and timing_cache are optional, and the step sends neither.
-    inputs: [schema_version, model, exported, deployment, graphs, timing_cache]
-    outputs: [engines, checkpoint, precision, hardware, timing_cache]   # Compiled: the engine slot reads it whole
+    # graphs (default every graph), timing_cache and plugins (TensorRT plugin libraries, loaded in order after
+    # a duplicate-name check) are optional, and the step sends none of them.
+    inputs: [schema_version, model, exported, deployment, graphs, timing_cache, plugins]
+    outputs: [engines, checkpoint, precision, hardware, timing_cache, plugins]  # Compiled: the engine slot reads it
     methods: [tensorrt]                      # strongly typed TensorRT build on the Job's GPU (runtime trt only)
