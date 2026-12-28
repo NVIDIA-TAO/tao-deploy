@@ -5,6 +5,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from khai.core.cv.schema.components import Compiled
 from khai.core.cv.schema.export import EXPORT_SCHEMA, ExportMetadata, parse_export_metadata
 from khai.core.cv.schema.packs import OutputFile
 from khai.core.cv.vocab import ArtifactSchema, ErrorCode, Module, Operation, Runtime
@@ -67,6 +68,20 @@ def compile_engines(argv: Sequence[str]) -> None:
         return _written(result, args.output, artifacts)
 
     execute(run, args.output, REPORT)
+
+
+def staged_compiled(path: Path, artifacts: JobArtifacts) -> tuple[dict[str, Any], str]:
+    """The ``Compiled`` of ``path`` (the folder of a compile or its result), its files staged, and the model it is of:
+    the ``--compiled`` of the commands that take engines.
+    """
+    path = path / REPORT if path.is_dir() else path
+    compiled = staged_document(path, "--compiled", artifacts)
+    try:
+        Compiled.check(compiled, "compile result")
+        model = artifacts.read_json(compiled["engines"][0]["metadata"])["model"]
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValidationError(ErrorCode.INVALID_ARGUMENTS.value, f"--compiled {path}: {error}") from None
+    return compiled, model
 
 
 def _exported(path: Path, artifacts: JobArtifacts) -> tuple[dict[str, Any], str]:

@@ -129,13 +129,14 @@ with it and compare the outputs (`run_engine`). It fails typed when:
 
 ## Jobs and commands
 
-Every op runs as a Job (`khai-op run --job job.json ...`). `build_plugin`, `compile` and `run_engine` are also commands,
-for a workflow step or a shell that has no Job; each runs the same method, and takes what the one before it wrote:
+Every op runs as a Job (`khai-op run --job job.json ...`). `build_plugin`, `compile`, `run_engine` and `measure` are also
+commands, for a workflow step or a shell that has no Job; each runs the same method, and takes what an earlier one wrote:
 
 ```bash
 khai-op build_plugin --sources plugin/ --define FFS_UP_EXPLICIT=1 --output plugin_out/
 khai-op compile --exported export/ --plugins plugin_out/libplugins.so --param optimization_level=5 --output engine/
 khai-op run_engine --compiled engine/ --samples samples/ --output run/
+khai-op measure --compiled engine/ --param timed_runs=200 --output measure/
 ```
 
 | Command | Takes | Writes into `--output` |
@@ -143,6 +144,7 @@ khai-op run_engine --compiled engine/ --samples samples/ --output run/
 | `build_plugin` | `--sources` (files or a folder), `--defines` (a JSON file), `--define NAME=VALUE` | `libplugins.so`, `build.log`, `build.json` |
 | `compile` | `--exported` (an export's folder, its `export.json`, or the export step's result), `--plugins`, `--graphs`, `--timing-cache`, `--deployment` (a JSON file; default: this machine's GPU) | `<graph>.engine`, `<graph>.engine.json`, `timing_cache.bin`, `plugins/`, `compile.json` |
 | `run_engine` | `--compiled` (`compile`'s folder or `compile.json`), `--samples` (a folder of `<sample>/<input>.npy`, or a JSON list of `{id, inputs}`), `--graph` | `outputs/<sample>/<output>.npy`, `outputs.json` (the manifest), `run_engine.json` |
+| `measure` | `--compiled` (as `run_engine`), `--graphs`, `--guards` (a JSON list of `{task, metric, max or min}`; only those of task `system` are judged), `--deployment` | `measure.json` |
 
 - `--request FILE` takes the op's whole request instead, the one a Job carries; the other options go over it.
 - The last JSON file of each row is the op's result, also printed on stdout. It names the files beside it as
@@ -150,6 +152,9 @@ khai-op run_engine --compiled engine/ --samples samples/ --output run/
   whose digest is checked.
 - Params: `--param NAME=VALUE` and `--params FILE` go over those of `--values` (what `python -m khai.core.cv values`
   prints), else over khai's shipped defaults. A nested param changes only the keys given: `--param 'batch={"opt": 2}'`.
+- `measure` times one compile per call, at `--param batch=N` unless the deployment sets a batch. To compare two compiles,
+  call it for each in turn, several times (A, B, A, B, ...), so that a drift of the clock reaches both. A guard that does
+  not hold is a result (`holds: false`, exit code 0), not a failure.
 - `compile` checks the graph against its `export.json` (digest, size, tensor names). After editing an ONNX file, e.g. to
   put a plugin's node in it, update its `export.json` too.
 - A `/` or another character a file name cannot hold becomes `_` in `<output>.npy`; `outputs.json` has the tensor's name.

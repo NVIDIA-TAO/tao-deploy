@@ -3,8 +3,8 @@
 """The deploy ops as commands: ``khai-op <operation> --...``, for a workflow step or a shell that has no Job.
 
 A command does what the operation's Job does, with the same method: it stages the files it is given, runs the method and
-writes the result document and the files it names into ``--output``. One file each: ``build_plugin``, ``compile`` and
-``run_engine``; what they share is ``base``.
+writes the result document and the files it names into ``--output``. One file each: ``build_plugin``, ``compile``,
+``run_engine`` and ``measure``; what they share is ``base``.
 
 The result document names the files written beside it as ``{"path": ..., "schema": ...}``, the path below its folder. A
 command reads such a document of another command, and one whose references are ``file://`` URIs (a Job's, or a workflow
@@ -14,9 +14,10 @@ Job does (``khai.core.cv.container.Exit``): 2 when the input is at fault, 3 for 
 from khai.core.cv.vocab import Operation
 from khai_deploy.ops.commands.build_plugin import build_plugin
 from khai_deploy.ops.commands.compile import compile_engines
+from khai_deploy.ops.commands.measure import measure
 from khai_deploy.ops.commands.run_engine import run_engine
 
 COMMANDS = {Operation.BUILD_PLUGIN.value: build_plugin, Operation.COMPILE.value: compile_engines,
-            Operation.RUN_ENGINE.value: run_engine}
+            Operation.RUN_ENGINE.value: run_engine, Operation.MEASURE.value: measure}
 
 __all__ = ["COMMANDS"]

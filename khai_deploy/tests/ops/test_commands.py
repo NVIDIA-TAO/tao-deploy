@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""``khai-op compile`` and ``khai-op run_engine``, and what the commands share (``build_plugin``'s own are in
+"""``khai-op compile``, ``run_engine`` and ``measure``, and what the commands share (``build_plugin``'s own are in
 ``test_build_plugin``).
 
 Without a GPU, against a stand-in method: the request a command makes of each kind of input it takes, the params it
 runs with, the files it writes. On the GPU (``make image-test``), as processes of their own: ``build_plugin``,
-``compile`` and ``run_engine`` one after another, each on what the one before wrote, first as written and then as a
-workflow engine hands it on (every file by digest, under a ``file://`` URI).
+``compile``, ``run_engine`` and ``measure`` one after another, each on what an earlier one wrote, first as written and
+then as a workflow engine hands it on (every file by digest, under a ``file://`` URI).
 """
 import argparse
 import hashlib
@@ -21,13 +21,21 @@ import numpy as np
 import pytest
 from khai.core.cv.container import Exit
 from khai.core.cv.defaults import method_params
-from khai.core.cv.schema.components import Compiled, CompileRequest, EngineOutputs, EngineRunRequest
+from khai.core.cv.schema.components import (
+    Compiled,
+    CompileRequest,
+    DeploymentCheck,
+    EngineMeasureRequest,
+    EngineOutputs,
+    EngineRunRequest,
+)
 from khai.core.cv.schema.deploy import parse_engine_metadata, parse_engine_outputs
 from khai.core.cv.vocab import Module
 from khai.core.errors import KhaiError
 from khai.op import plugins
 from khai_deploy.ops.commands import base
 from khai_deploy.ops.commands.compile import compile_engines
+from khai_deploy.ops.commands.measure import measure
 from khai_deploy.ops.commands.run_engine import _file_names, run_engine
 
 A100 = {"gpu": "NVIDIA A100 80GB PCIe", "compute_capability": "8.0", "memory_mb": 81920, "driver": "615.71.09",
@@ -268,6 +276,54 @@ def test_run_engine_takes_what_compile_wrote_and_samples_as_folders_or_a_list(as
     assert (run / "outputs/b/_head_confidence.npy").read_bytes() == b"/head/confidence"
 
 
+def _measured(holds):
+    return {"schema_version": 1, "holds": holds, "method": "trt_latency", "checkpoint": CHECKPOINT,
+            "measured": {"latency_ms": 30.75, "graphs": {"ffs": {"latency_ms": 30.75}}}}
+
+
+def test_measure_takes_what_compile_wrote_and_its_options_go_over_a_request(asked, tmp_path, capsys):
+    out, checked = tmp_path / "compile", tmp_path / "check"
+    asked(_compiled)
+    compile_engines(["--exported", str(_export(tmp_path / "export")), "--output", str(out)])
+    seen = asked(lambda artifacts: _measured(False))
+    measure(["--compiled", str(out), "--output", str(checked)])
+    first = EngineMeasureRequest.check(seen["request"]) and _bare(seen["request"])
+    assert first["model"] == "ffs" and first["deployment"] == {"device": "local", "runtime": "trt"}
+    assert "guards" not in first and _sha(b"library") in seen["files"]
+    capsys.readouterr()
+
+    guards = [{"task": "system", "metric": "latency_ms", "max": 33.0}]
+    options = ["--guards", str(_write(tmp_path / "guards.json", guards)), "--graphs", "ffs",
+               "--deployment", str(_write(tmp_path / "deployment.json", {"device": "thor", "runtime": "trt"})),
+               "--param", "timed_runs=7", "--output", str(checked)]
+    handed = _handed(json.loads((out / "compile.json").read_text()), out)
+    request = _write(tmp_path / "request.json", {**first, "compiled": handed, "graphs": ["other"]})
+    measure(["--request", str(request), *options])  # a guard that does not hold is a result, not a failure
+    EngineMeasureRequest.check(seen["request"])
+    assert _bare(seen["request"]) == {**first, "guards": guards, "graphs": ["ffs"],
+                                      "deployment": {"device": "thor", "runtime": "trt"}}
+    assert seen["params"]["timed_runs"] == 7 and seen["params"]["warmup_runs"] == 10
+    assert json.loads(capsys.readouterr().out) == json.loads((checked / "measure.json").read_text()) == _measured(False)
+
+
+@pytest.mark.parametrize("arguments, code, reason", [
+    (["--guards", "{folder}/empty.json"], Exit.USAGE, "--guards"),
+    (["--compiled", "{folder}/none"], Exit.USAGE, "--compiled"),
+    (["--param", "use_samples=true"], Exit.NOT_IMPLEMENTED, "not_implemented: "),
+    (["--graphs", "other"], Exit.USAGE, "no engine for graph other"),
+])
+def test_measure_says_what_is_wrong(asked, tmp_path, capsys, monkeypatch, arguments, code, reason):
+    asked(_compiled)
+    compile_engines(["--exported", str(_export(tmp_path / "export")), "--output", str(tmp_path / "compile")])
+    monkeypatch.undo()  # measure's own method answers
+    _write(tmp_path / "empty.json", {})
+    with pytest.raises(SystemExit) as raised:
+        measure(["--compiled", str(tmp_path / "compile"), "--output", str(tmp_path / "out"),
+                 *(text.format(folder=tmp_path) for text in arguments)])
+    assert raised.value.code == code and reason in capsys.readouterr().err.splitlines()[-1]
+    assert not (tmp_path / "out").exists()
+
+
 def test_output_tensors_never_share_a_file():
     assert _file_names(["disparity", "a/b"]) == ["disparity.npy", "a_b.npy"]
     assert _file_names(["a/b", "a_b"]) == ["0_a_b.npy", "1_a_b.npy"]
@@ -310,7 +366,7 @@ def _khai_op(*arguments, code=Exit.SUCCEEDED):
 
 
 @pytest.mark.gpu
-def test_the_commands_build_a_plugin_compile_with_it_and_run_the_engine(graphs, jobs, tmp_path):
+def test_the_commands_build_a_plugin_compile_with_it_then_run_and_time_the_engine(graphs, jobs, tmp_path):
     source = Path(__file__).parent / "data" / "khai_scale_plugin.cu"
     export = jobs.plugin_export(graphs)
     for name, content in export.files.items():
@@ -341,6 +397,15 @@ def test_the_commands_build_a_plugin_compile_with_it_and_run_the_engine(graphs, 
         for sample in manifest["samples"]:
             y = np.load(run / sample["outputs"][0]["file"]["path"], allow_pickle=False)
             np.testing.assert_allclose(y, 2 * x[sample["id"]], rtol=1e-3)
+
+    guards = _write(tmp_path / "guards.json", [{"task": "system", "metric": "latency_ms", "max": 1e-6}])
+    for given, limits, holds in ((out, (), True), (handed, ("--guards", guards), False)):
+        check = _khai_op("measure", "--compiled", given, *limits, "--param", "timed_runs=10", "--param", "batch=3",
+                         "--output", tmp_path / "check")
+        DeploymentCheck.check(check)
+        assert check == json.loads((tmp_path / "check" / "measure.json").read_text()) and check["holds"] is holds
+        assert (check["target"]["runs"], check["target"]["batch"]) == (10, 3)
+        assert set(check["measured"]["graphs"]) == {"scale"} and check["measured"]["latency_ms"] > 0
 
     without = _write(out / "without.json", {**compiled, "plugins": []})
     reason = _khai_op("run_engine", "--compiled", without, "--samples", tmp_path / "samples", "--output", run,

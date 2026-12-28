@@ -7,7 +7,6 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from khai.core.cv.schema.components import Compiled
 from khai.core.cv.vocab import ArtifactSchema, ErrorCode, Module, Operation
 from khai.core.errors import ValidationError
 from khai.op.documents import SCHEMA_VERSION
@@ -21,7 +20,7 @@ from khai_deploy.ops.commands.base import (
     write_document,
     written,
 )
-from khai_deploy.ops.commands.compile import REPORT as COMPILE_REPORT
+from khai_deploy.ops.commands.compile import REPORT as COMPILE_REPORT, staged_compiled
 
 TENSOR_SUFFIX = ".npy"
 TENSOR_FOLDER, MANIFEST, REPORT = "outputs", "outputs.json", "run_engine.json"
@@ -53,7 +52,7 @@ def run_engine(argv: Sequence[str]) -> None:
         if args.request:
             request = staged_document(args.request, "--request", artifacts)
         else:
-            compiled, model = _compiled(args.compiled, artifacts)
+            compiled, model = staged_compiled(args.compiled, artifacts)
             request = {"schema_version": SCHEMA_VERSION, "model": model, "compiled": compiled}
         if args.samples:
             request["samples"] = _samples(args.samples, artifacts)
@@ -65,19 +64,6 @@ def run_engine(argv: Sequence[str]) -> None:
         return {**result, "outputs": {"path": MANIFEST, "schema": result["outputs"]["schema"]}}
 
     execute(run, args.output, REPORT)
-
-
-def _compiled(path: Path, artifacts: JobArtifacts) -> tuple[dict[str, Any], str]:
-    """The ``Compiled`` of ``path`` (the folder of a compile or its result), its files staged, and the model it is
-    of."""
-    path = path / COMPILE_REPORT if path.is_dir() else path
-    compiled = staged_document(path, "--compiled", artifacts)
-    try:
-        Compiled.check(compiled, "compile result")
-        model = artifacts.read_json(compiled["engines"][0]["metadata"])["model"]
-    except (KeyError, TypeError, ValueError) as error:
-        raise ValidationError(ErrorCode.INVALID_ARGUMENTS.value, f"--compiled {path}: {error}") from None
-    return compiled, model
 
 
 def _samples(path: Path, artifacts: JobArtifacts) -> list[dict[str, Any]]:
