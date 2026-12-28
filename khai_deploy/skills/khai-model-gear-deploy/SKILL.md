@@ -13,7 +13,7 @@ and a gear is a workflow file made of such steps:
 |---|---|
 | What the gear does, and its ready workflow file | `khai/skills/model-gear/` |
 | The two steps of this package: card (`skill.yaml`) and text (`SKILL.md`) | `khai/skills/model-compile/`, `khai/skills/model-measure/` |
-| The rules that decide in the host | `khai/harness/cv/model/` |
+| The rules that decide in the host | `khai/skills/model-ladder/scripts/`, `khai/skills/model-gear/gear.py` |
 
 Change a rule or the order of the steps there, not here. The steps that quantize and export the model start ops of
 the PyTorch container (tao-pytorch, `khai_pytorch`).
@@ -80,6 +80,6 @@ sizes and form factors do not count). The Job fails typed when:
 
 ## Where the ops run
 
-Both ops run in the deploy container. khai's built-in config (`khai/apps/config/khai-cv.json`) names the image. The
+Both ops run in the deploy container. The front matter of khai's `khai/skills/model-gear/SKILL.md` names the image (`images.deploy`). The
 model stack of the PyTorch container also has a method for `measure`, `local_gpu`, which times a PyTorch checkpoint.
 No step of KHAI uses it.
