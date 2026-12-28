@@ -57,7 +57,10 @@ host memory.
 Times the compiled engines (`EngineMeasureRequest`: every engine of `compiled`, or those `graphs` names) on the
 Job's GPU, as the `student.check-deployment` component, and answers a `DeploymentCheck`. The engines are loaded
 together at the deployment's `batch` (`params.batch` when the deployment sets none), then each is timed alone with
-CUDA events on inputs of its shapes and types: `warmup_runs` untimed, then `timed_runs` timed. Each graph's numbers
+CUDA events on inputs of its shapes and types: `warmup_runs` untimed, then `timed_runs` timed. `params.cuda_graph`
+(default true) launches the engine as one captured CUDA graph, as `trtexec --useCudaGraph` does, which leaves out the gaps
+of launching its kernels one by one; set it to false to time an application that does not use CUDA graphs. An engine CUDA
+cannot capture is launched normally: `cuda_graph` in the numbers says how it was timed. Each graph's numbers
 are under `measured.graphs`: `latency_ms` (the median), `latency_p95_ms`, `throughput_per_s`, `memory_mb` (the
 device memory its engine, execution context and I/O buffers took) and `engine_mb`. `params.combine` decides which
 numbers are the measurement the guards read: `sum` (default: every timed graph's latency, p95, memory and size
@@ -78,6 +81,12 @@ sizes and form factors do not count). The Job fails typed when:
 
 The plugin libraries `compiled.plugins` names are loaded before the engines, with the same check as
 `compile.tensorrt`'s.
+
+On a Jetson whose clocks are not locked, the same engine is timed at one of two levels, and it changes between runs or
+within one: 33.5 or 31.9 ms for the FFS d48 engine on a Thor in MAXN, with the GPU clock at its maximum both times. A
+burst of memory traffic moves it to the faster one, so it is probably the memory clock. A longer warm-up does not help.
+Lock the clocks (`sudo jetson_clocks`) before measuring; without that, compare engines only in alternating calls and
+repeat a call whose level differs.
 
 ## `run_engine.tensorrt`
 

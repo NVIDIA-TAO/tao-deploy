@@ -9,7 +9,9 @@ The compiled engines (every one, or those the request's ``graphs`` names) are re
 They are loaded together, as the deployment holds them, at the deployment's batch (``params.batch`` when the
 deployment sets none); each one's ``memory_mb`` is the device memory its engine, execution context and I/O buffers
 took. Each engine is then timed alone with CUDA events on inputs of its shapes and types (``ops.cuda.timing``):
-untimed warm-up runs, then the median and p95 of the timed runs.
+untimed warm-up runs, then the median and p95 of the timed runs. With ``params.cuda_graph`` each run launches the engine
+as one captured CUDA graph (``ops.cuda.graph``); ``cuda_graph`` in its numbers says whether it did, as an engine CUDA
+cannot capture is launched normally.
 
 ``params.combine`` says which numbers are the measurement: ``sum``, every timed graph's added (one batch through
 each graph in turn), or one graph's; each graph's own numbers are under ``measured.graphs``. ``holds``: every
@@ -20,7 +22,7 @@ deployment's device (``local``, or a GPU whose name has a part of the device's n
 import logging
 import re
 from collections.abc import Mapping, Sequence
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from typing import Any
 
 from khai.core.cv.kpi import SYSTEM_TASK, guards_hold
@@ -31,6 +33,7 @@ from khai.op.documents import SCHEMA_VERSION
 from khai.op.methods.measure import MeasureMethod
 from khai.op.registry import register
 from khai_deploy.ops.compiled import StagedEngine, needed_plugins, plugin_libraries, staged_engine
+from khai_deploy.ops.cuda import graph as cuda_graph
 from khai_deploy.ops.cuda.context import CudaContext, cuda_context
 from khai_deploy.ops.cuda.timing import Timing, summarize, time_runs
 from khai_deploy.ops.hardware import check_runs_here, hardware_profile
@@ -126,9 +129,9 @@ class TrtLatency(MeasureMethod):
                                   f"({', '.join(graphs)})")
         return combine
 
-    def _measure(self, engines: Sequence[StagedEngine], device: CudaContext, batch: int) -> dict[str, dict[str, float]]:
+    def _measure(self, engines: Sequence[StagedEngine], device: CudaContext, batch: int) -> dict[str, dict[str, Any]]:
         """Each engine's numbers at ``batch``: loaded together (the device memory each one took), then timed alone."""
-        graphs: dict[str, dict[str, float]] = {}
+        graphs: dict[str, dict[str, Any]] = {}
         with ExitStack() as stack:
             runners, stream = [], device.cuda.Stream()
             for engine in engines:
@@ -141,21 +144,28 @@ class TrtLatency(MeasureMethod):
                                         "engine_mb": round(engine.metadata.engine.size_bytes / MIB, 3)}
                 runners.append(runner)
             for engine, runner in zip(engines, runners, strict=True):
-                timing = summarize(time_runs(device.cuda, stream, runner.enqueue, self.params["warmup_runs"],
-                                             self.params["timed_runs"]))
-                graphs[engine.graph] = {**_latency(timing, batch), **graphs[engine.graph]}
-                LOG.info("%s at batch %d: median %.3f ms, p95 %.3f ms, %.1f MiB", engine.graph, batch,
-                         timing.median_ms, timing.p95_ms, graphs[engine.graph]["memory_mb"])
+                captured = cuda_graph.capture(stream, runner.enqueue) if self.params["cuda_graph"] else None
+                with captured or nullcontext():
+                    timing = summarize(time_runs(device.cuda, stream, captured.launch if captured else runner.enqueue,
+                                                 self.params["warmup_runs"], self.params["timed_runs"]))
+                graphs[engine.graph] = {**_latency(timing, batch), **graphs[engine.graph],
+                                        "cuda_graph": captured is not None}
+                LOG.info("%s at batch %d%s: median %.3f ms, p95 %.3f ms, %.1f MiB", engine.graph, batch,
+                         " as a CUDA graph" if captured else "", timing.median_ms, timing.p95_ms,
+                         graphs[engine.graph]["memory_mb"])
         return graphs
 
     @staticmethod
-    def _combined(graphs: Mapping[str, Mapping[str, float]], combine: str, batch: int) -> dict[str, float]:
-        """The measurement: one graph's numbers, or (``sum``) every graph's latency, memory and size added."""
+    def _combined(graphs: Mapping[str, Mapping[str, float]], combine: str, batch: int) -> dict[str, Any]:
+        """The measurement: one graph's numbers, or (``sum``) every graph's latency, memory and size added, launched as
+        CUDA graphs when every one was.
+        """
         if combine != SUM:
             return dict(graphs[combine])
         total = {key: round(sum(numbers[key] for numbers in graphs.values()), 3)
                  for key in ("latency_ms", "latency_p95_ms", "memory_mb", "engine_mb")}
-        return {**total, "throughput_per_s": _throughput(total["latency_ms"], batch)}
+        return {**total, "throughput_per_s": _throughput(total["latency_ms"], batch),
+                "cuda_graph": all(numbers["cuda_graph"] for numbers in graphs.values())}
 
 
 def _latency(timing: Timing, batch: int) -> dict[str, float]:

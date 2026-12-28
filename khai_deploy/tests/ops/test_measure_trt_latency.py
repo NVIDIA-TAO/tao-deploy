@@ -114,11 +114,12 @@ def test_a_gpu_is_the_deployment_device_when_a_specific_part_of_its_name_matches
 
 def test_sum_adds_every_graphs_numbers_and_a_graph_name_reports_that_graphs():
     graphs = {"vision": {"latency_ms": 10.0, "latency_p95_ms": 11.0, "throughput_per_s": 800.0, "memory_mb": 900.0,
-                         "engine_mb": 800.0},
+                         "engine_mb": 800.0, "cuda_graph": True},
               "text": {"latency_ms": 6.0, "latency_p95_ms": 7.0, "throughput_per_s": 1333.3, "memory_mb": 1400.0,
-                       "engine_mb": 1300.0}}
+                       "engine_mb": 1300.0, "cuda_graph": False}}
     assert TrtLatency._combined(graphs, "sum", 8) == {"latency_ms": 16.0, "latency_p95_ms": 18.0, "memory_mb": 2300.0,
-                                                      "engine_mb": 2100.0, "throughput_per_s": 500.0}
+                                                      "engine_mb": 2100.0, "throughput_per_s": 500.0,
+                                                      "cuda_graph": False}
     assert TrtLatency._combined(graphs, "text", 8) == graphs["text"]
 
 
@@ -176,6 +177,7 @@ def test_a_check_deployment_job_times_the_engines_and_judges_the_system_guards(c
         assert graph["memory_mb"] >= 0 and graph["throughput_per_s"] == pytest.approx(4000 / graph["latency_ms"],
                                                                                          rel=1e-2)
     assert measured["throughput_per_s"] == pytest.approx(4000 / measured["latency_ms"], rel=1e-2)
+    assert measured["cuda_graph"] is True and all(graph["cuda_graph"] for graph in measured["graphs"].values())
 
 
 @pytest.mark.gpu
@@ -183,10 +185,11 @@ def test_combine_reports_one_graph_and_graphs_times_only_those(compiled, tmp_pat
     check = _method(combine="image").run(_request(compiled[0]), _staged(compiled, tmp_path / "one"))
     assert check["measured"]["latency_ms"] == check["measured"]["graphs"]["image"]["latency_ms"]
     assert set(check["measured"]["graphs"]) == {"image", "matmul"} and check["target"]["batch"] == PARAMS["batch"]
-    check = _method(batch=2).run(_request(compiled[0], graphs=["matmul"],
+    check = _method(batch=2, cuda_graph=False).run(_request(compiled[0], graphs=["matmul"],
                                           guards=[{"task": "system", "metric": "latency_ms", "max": 1e-6}]),
                                  _staged(compiled, tmp_path / "some"))
     assert set(check["measured"]["graphs"]) == {"matmul"} and check["target"]["batch"] == 2
+    assert check["measured"]["cuda_graph"] is False
     assert check["holds"] is False
 
 
