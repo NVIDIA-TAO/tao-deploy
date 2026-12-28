@@ -61,12 +61,37 @@ def load_plugin_libraries(libraries: Sequence[PluginLibrary]) -> list[dict[str, 
     if len(digests) != len(set(digests)):
         raise ValidationError(ErrorCode.INVALID_ARGUMENTS.value, "a plugin library is given once")
     trt = runtime.tensorrt()
-    trt.init_libnvinfer_plugins(runtime.logger(), "")
-    ours = {plugin for _, plugins in _LOADED.values() for plugin in plugins}
-    owners: dict[Plugin, str] = {plugin: TENSORRT for plugin in registered(trt) - ours}
+    owners = _tensorrts(trt)
     for digest, (_, plugins) in _LOADED.items():
         if digest not in digests:  # loaded by an earlier build of this process, not part of this set
             owners.update({plugin: f"plugin library {_short(digest)}, loaded earlier" for plugin in plugins})
+    planned = _checked(libraries, owners)
+    for library, plugins in planned:
+        _load(trt, library, plugins)
+    return [_record(library, plugins) for library, plugins in planned]
+
+
+def check_plugin_library(library: PluginLibrary) -> dict[str, Any]:
+    """Check ``library`` alone, as ``load_plugin_libraries`` does, without loading it into this process; its
+    ``engine.json`` record. ``invalid_arguments`` when it cannot be loaded, registers no plugin, or registers a plugin
+    TensorRT's plugin library already registers.
+    """
+    ((_, plugins),) = _checked([library], _tensorrts(runtime.tensorrt()))
+    return _record(library, plugins)
+
+
+def _tensorrts(trt: Any) -> dict[Plugin, str]:
+    """The plugins TensorRT registers itself (its plugin library is registered first), each with its owner's name."""
+    trt.init_libnvinfer_plugins(runtime.logger(), "")
+    ours = {plugin for _, plugins in _LOADED.values() for plugin in plugins}
+    return {plugin: TENSORRT for plugin in registered(trt) - ours}
+
+
+def _checked(libraries: Sequence[PluginLibrary],
+             owners: dict[Plugin, str]) -> list[tuple[PluginLibrary, tuple[Plugin, ...]]]:
+    """Each library with the plugins it registers; ``invalid_arguments`` for one that registers none, or one that
+    ``owners`` or an earlier library has (``owners`` gains every library's plugins).
+    """
     planned = []
     for library in libraries:
         plugins = _LOADED[library.sha256][1] if library.sha256 in _LOADED else _probe(library)
@@ -83,12 +108,14 @@ def load_plugin_libraries(libraries: Sequence[PluginLibrary]) -> list[dict[str, 
             )
         owners.update({plugin: f"plugin library {_short(library.sha256)}" for plugin in plugins})
         planned.append((library, plugins))
-    for library, plugins in planned:
-        _load(trt, library, plugins)
-    return [{"sha256": library.sha256,
-             "plugins": [{"name": name, "version": version, "namespace": namespace}
-                         for name, version, namespace in plugins]}
-            for library, plugins in planned]
+    return planned
+
+
+def _record(library: PluginLibrary, plugins: tuple[Plugin, ...]) -> dict[str, Any]:
+    """``library`` in ``engine.json``: its digest and the plugins it registers."""
+    return {"sha256": library.sha256,
+            "plugins": [{"name": name, "version": version, "namespace": namespace}
+                        for name, version, namespace in plugins]}
 
 
 def _probe(library: PluginLibrary) -> tuple[Plugin, ...]:

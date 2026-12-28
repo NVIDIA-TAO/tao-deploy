@@ -7,10 +7,12 @@ plugins it added to TensorRT's plugin registry as JSON: ``[[name, version, names
 A fresh process holds only what TensorRT registers by itself, so every plugin the library registers is new there, even
 one whose name a TensorRT plugin or another library also uses (in the process that loads them all, TensorRT keeps the
 first registration and drops a later one without a word). A library TensorRT cannot load exits non-zero with the
-loader's message on stderr.
+loader's message on stderr. What the library itself prints while it loads goes to stderr too, so stdout holds the JSON
+alone.
 """
 import ctypes
 import json
+import os
 import sys
 from typing import Optional
 
@@ -32,12 +34,15 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 2
     trt = runtime.tensorrt()
     before = registered(trt)
+    answer = os.fdopen(os.dup(1), "w")
+    os.dup2(2, 1)
     try:
         ctypes.CDLL(args[0], mode=ctypes.RTLD_GLOBAL)
     except OSError as error:
         print(str(error), file=sys.stderr)
         return 1
-    print(json.dumps(sorted(registered(trt) - before)))
+    with answer:
+        print(json.dumps(sorted(registered(trt) - before)), file=answer)
     return 0
 
 

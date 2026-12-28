@@ -12,7 +12,6 @@ import hashlib
 import json
 import os
 import shutil
-import subprocess
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -22,9 +21,13 @@ import numpy as np
 import pytest
 from khai.core.cv.container import JobRequest, Root, Stage
 from khai.core.cv.loading import optional_module
+from khai.core.cv.defaults import method_params
 from khai.core.cv.payloads import OPERATION_TYPE
+from khai.core.cv.vocab import Module
 from khai.op import container, plugins
+from khai_deploy.ops.cuda import nvcc
 from khai_deploy.ops.cuda.context import cuda_context
+from khai_deploy.ops.methods.build_plugin.nvcc import tensorrt_headers
 from khai_deploy.ops.trt import runtime
 
 
@@ -135,11 +138,11 @@ def two_dynamic_axes_graph(path: Path) -> Path:
                         [helper.make_tensor_value_info("y", f32, ["batch", "length"])], [], "dynamic"), path)
 
 
-def plugin_graph(path: Path) -> Path:
-    """``x`` float16 [batch, 16] -> KhaiScale (the test plugin, y = 2 * x) -> ``y`` float16 [batch, 16]."""
+def plugin_graph(path: Path, plugin: str = "KhaiScale") -> Path:
+    """``x`` float16 [batch, 16] -> ``plugin`` (KhaiScale: the test plugin, y = 2 * x) -> ``y`` float16 [batch, 16]."""
     onnx = optional_module("onnx")
     helper, f16 = onnx.helper, onnx.TensorProto.FLOAT16
-    graph = helper.make_graph([helper.make_node("KhaiScale", ["x"], ["y"], domain=PLUGIN_DOMAIN)], "plugin",
+    graph = helper.make_graph([helper.make_node(plugin, ["x"], ["y"], domain=PLUGIN_DOMAIN)], "plugin",
                               [helper.make_tensor_value_info("x", f16, ["batch", 16])],
                               [helper.make_tensor_value_info("y", f16, ["batch", 16])])
     model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17), helper.make_opsetid(PLUGIN_DOMAIN, 1)],
@@ -152,18 +155,15 @@ PLUGIN_SOURCE = Path(__file__).parent / "data" / "khai_scale_plugin.cu"
 
 
 def build_plugin_library(folder: Path) -> Path:
-    """The KhaiScale plugin library, built with nvcc for the GPU's SM against TensorRT's headers."""
-    nvcc = shutil.which("nvcc")
-    headers = next((path.parent for root in ("/usr/include", "/usr/local/include", "/usr/local/cuda/include")
-                    for path in Path(root).rglob("NvInfer.h")), None) if nvcc else None
-    if nvcc is None or headers is None:
-        pytest.skip("needs nvcc and TensorRT's headers to build the test plugin (make image-test)")
+    """The KhaiScale plugin library, built as ``build_plugin.nvcc`` builds one."""
+    if shutil.which("nvcc") is None:
+        pytest.skip("needs nvcc to build the test plugin (make image-test)")
     with cuda_context(0) as context:
-        sm = context.compute_capability.replace(".", "")
+        capability = context.compute_capability
     library = folder / "libkhai_scale.so"
-    subprocess.run([nvcc, "-std=c++17", "-O2", "-diag-suppress", "997", f"-arch=sm_{sm}", "-shared",
-                    "-Xcompiler", "-fPIC", "--cudart=static", f"-I{headers}", str(PLUGIN_SOURCE), "-lnvinfer",
-                    "-o", str(library)], check=True, capture_output=True)
+    nvcc.shared_library([PLUGIN_SOURCE.name], library, folder=PLUGIN_SOURCE.parent, include=[tensorrt_headers()],
+                        libraries=["nvinfer"], compute_capability=capability,
+                        params=method_params(Module.BUILD_PLUGIN, "nvcc"))
     return library
 
 
@@ -229,8 +229,8 @@ class Graphs:
     def two_dynamic_axes(self) -> Path:
         return two_dynamic_axes_graph(self.folder / "dynamic.onnx")
 
-    def plugin(self) -> Path:
-        return plugin_graph(self.folder / "plugin.onnx")
+    def plugin(self, plugin: str = "KhaiScale") -> Path:
+        return plugin_graph(self.folder / "plugin.onnx", plugin)
 
 
 @pytest.fixture
@@ -324,9 +324,9 @@ def tiny_export(graphs: "Graphs", quantization=FP16) -> Export:
     ], quantization)
 
 
-def plugin_export(graphs: "Graphs") -> Export:
-    """An Export of the KhaiScale plugin graph ``scale`` (FP16, ``x`` -> 2 * x)."""
-    graph = graphs.plugin()
+def plugin_export(graphs: "Graphs", plugin: str = "KhaiScale") -> Export:
+    """An Export of the graph ``scale`` with a ``plugin`` node (FP16, ``x`` -> 2 * x)."""
+    graph = graphs.plugin(plugin)
     return Export({graph.name: graph.read_bytes()}, [
         ("scale", graph.name, (), [tensor("x", "float16", ["batch", 16])], [tensor("y", "float16", ["batch", 16])]),
     ], FP16)

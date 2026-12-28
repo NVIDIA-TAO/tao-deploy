@@ -13,8 +13,9 @@ no TAO package anywhere, no PyTorch in `ops`, TensorRT and pycuda only through t
 
 ```text
 khai_deploy/
-├── ops/                 plugin.py + methods/compile, measure, run_engine (khai.stacks "deploy")
-│   ├── cuda/            pycuda: the CUDA context a Job runs in
+├── ops/                 plugin.py + methods/compile, measure, run_engine, build_plugin (khai.stacks "deploy")
+│   ├── commands.py      the ops khai-op also offers as commands (build_plugin)
+│   ├── cuda/            pycuda: the CUDA context a Job runs in; nvcc
 │   └── trt/             TensorRT: lazy load, the logger into the Job's log
 ├── skills/khai-model-gear-deploy/   SKILL.md + references/ops.yaml
 ├── docker/Dockerfile    the deploy container (khai-op ENTRYPOINT, KHAI_STACK=deploy)

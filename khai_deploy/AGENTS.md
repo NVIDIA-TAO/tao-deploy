@@ -15,8 +15,9 @@ operation runtime in `khai.op`.
 
 | path | what |
 |---|---|
-| `ops/` | the `khai.stacks` "deploy" plug-in: the compile, measure and run_engine methods, runs in the deploy container |
-| `ops/cuda/` | the CUDA layer through pycuda: `context.py` (the device's primary context, pushed and popped) |
+| `ops/` | the `khai.stacks` "deploy" plug-in: the compile, measure, run_engine and build_plugin methods, runs in the deploy container |
+| `ops/commands.py` | the ops `khai-op` also offers as commands (`build_plugin`): the Job's method, for a caller without a Job |
+| `ops/cuda/` | the CUDA layer through pycuda: `context.py` (the device's primary context, pushed and popped); `nvcc.py` (source files into a shared library) |
 | `ops/trt/` | the TensorRT layer: `runtime.py` (TensorRT loaded lazily, the process's logger into the Job's log) |
 | `skills/khai-model-gear-deploy/` | the gear's SKILL.md and `references/ops.yaml`, shipped as package data |
 | `tests/` | `ops/` suites, `gear/test_ops_yaml.py` (ops.yaml against khai's step cards) and the cross-gear import check |
@@ -36,7 +37,9 @@ operation runtime in `khai.op`.
 - CUDA runs in `ops.cuda.context.cuda_context`: the device's primary context (TensorRT's too), pushed for
   the block and popped however it ends. Never `pycuda.autoinit`.
 - Only TensorRT API that 10.3 (Jetson, L4T) has; newer API behind `hasattr`. Python 3.10 syntax.
-- An op decides nothing from its own defaults: every decision value arrives in the Job.
+- An op decides nothing from its own defaults: every decision value arrives in the Job. A command
+  (`ops/commands.py`) has no host, so it resolves the values as the host does (`--values`, else khai's shipped
+  defaults) and hands them to the same method.
 - An op or step that is not built fails with `not_implemented`, never a stub that succeeds.
 - Keep imports free of I/O and optional GPU initialization.
 

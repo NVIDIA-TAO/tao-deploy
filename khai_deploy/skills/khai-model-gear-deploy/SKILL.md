@@ -100,6 +100,49 @@ used; the Job fails typed when:
 | A sample's inputs are not the engine's (missing or extra names), not staged, not `.npy`, of another element type or shape, of a batch outside the profile, or of different batches | `invalid_arguments` / `checksum_mismatch` |
 | No GPU, pycuda or TensorRT in the container | `not_available` |
 
+## `build_plugin.nvcc`
+
+Builds custom layers' source files (`PluginBuildRequest`) into one TensorRT plugin library on the Job's GPU, as the
+`student.build-plugin` component, and answers a `PluginBuild`: `library` (`trt-plugin-library`, for `compile`'s
+`plugins`), `plugins` (the name, version and namespace of each plugin it registers), `log` (the nvcc command and what
+it wrote, with each kernel's registers and spills) and `hardware`.
+
+- `sources`: each file's `path` in the source tree and its content (`trt-plugin-source`). Every `.cu`, `.cpp`, `.cc`
+  and `.cxx` file is compiled and linked into the library; any other file (headers) is there to include, by its path
+  from the root of the tree or from the including file. A path has letters, digits and `_ . + -` only.
+- `defines`: macros to set, e.g. `{"FFS_UP_EXPLICIT": 1}`: the way to build a variant of the code. There is no field
+  for other compiler flags.
+- Params (`methods.build_plugin`): `cxx_standard`, `optimization_level` (of the host code), `timeout_s`.
+
+The code is built for this GPU's compute capability only and against this container's TensorRT, so build it where
+`compile` runs. The library is then loaded in a fresh process to see what it registers, with the same check as
+`compile.tensorrt`'s. That says TensorRT can load it, not that a plugin computes the right numbers: compile an engine
+with it and compare the outputs (`run_engine`). It fails typed when:
+
+| Cause | Error |
+|---|---|
+| The request is not a source tree (a repeated or unsafe path, nothing to compile), or a source is not staged | `invalid_arguments` / `checksum_mismatch` |
+| The sources do not compile or link: the message quotes the first errors, the Job's log has the whole output | `invalid_arguments` |
+| The library cannot be loaded, registers no plugin, or registers one TensorRT already has | `invalid_arguments` |
+| nvcc does not finish within `timeout_s` | `op_failed` |
+| No GPU, pycuda, TensorRT, its headers or nvcc in the container | `not_available` |
+
+## Jobs and commands
+
+Every op runs as a Job (`khai-op run --job job.json ...`). `build_plugin` is also a command, for a workflow step or a
+shell that has no Job; it runs the same method:
+
+```bash
+khai-op build_plugin --sources plugin/ --define FFS_UP_EXPLICIT=1 --output out/
+khai-op build_plugin --request request.json --output out/   # a PluginBuildRequest whose files have file:// URIs
+```
+
+It writes `libplugins.so`, `build.log` and `build.json` into `--output`; `build.json` is the `PluginBuild`, naming the
+two files beside it as `{"path", "schema"}`. The macros of `--defines` (a JSON file) and `--define` go over the
+request's. The method and its params are those of `--values` (what `python -m khai.core.cv values` prints), else khai's
+shipped defaults. The compiler's output and the reason of a failure go to stderr; the exit code is the Job's: 2 for
+`invalid_arguments`, 1 for any other failure.
+
 ## Not built yet
 
 | What | Behaviour |

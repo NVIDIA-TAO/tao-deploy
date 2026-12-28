@@ -1,5 +1,6 @@
 # The ops this gear package starts as Jobs. tests/gear/test_ops_yaml.py checks it against the builders and
-# against `khai-op describe`. measure_students is not built and starts nothing; no step starts run_engine yet.
+# against `khai-op describe`. measure_students is not built and starts nothing; no step starts run_engine or
+# build_plugin: a workflow the agent composes does.
 ops:
   - name: measure
     summary: Time the engines of a model on the GPU they were built for, and say whether the limits hold.
@@ -33,3 +34,12 @@ ops:
     inputs: [schema_version, model, compiled, graph, samples]
     outputs: [graph, outputs, samples, checkpoint, hardware]  # EngineOutputs: outputs is the manifest
     methods: [tensorrt]                      # each sample once after warm-up runs, on the Job's GPU
+  - name: build_plugin
+    summary: Build custom layers' CUDA C++ source files into a TensorRT plugin library that compile loads.
+    stack: deploy
+    started_by: []                           # also a command: khai-op build_plugin --sources ... --output ...
+    components: [student.build-plugin]
+    # PluginBuildRequest: the source files, each a path in the source tree and its content, and the macros to set.
+    inputs: [schema_version, sources, defines]
+    outputs: [library, plugins, log, hardware]  # PluginBuild: library is what compile's plugins takes
+    methods: [nvcc]                          # for the Job's GPU, against the container's own TensorRT

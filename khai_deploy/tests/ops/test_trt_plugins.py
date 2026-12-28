@@ -106,6 +106,15 @@ def test_a_library_set_tensorrt_would_not_load_as_given_is_refused_before_any_lo
     assert registry.loaded == []
 
 
+def test_a_library_checked_alone_is_not_loaded_and_may_repeat_one_loaded_earlier(registry):
+    registry.loads.update({"scale.so": [SCALE], "new.so": [SCALE, SHIFT], "roi.so": [BUILT_IN]})
+    plugins.load_plugin_libraries([_library("scale.so")])
+    assert plugins.check_plugin_library(_library("new.so")) == _record("new.so", SCALE, SHIFT)
+    with pytest.raises(KhaiError, match="already registered by TensorRT's plugin library"):
+        plugins.check_plugin_library(_library("roi.so"))
+    assert registry.loaded == ["scale.so"]
+
+
 def test_a_plugin_of_a_library_loaded_by_an_earlier_build_is_not_registered_again(registry):
     registry.loads.update({"scale.so": [SCALE], "copy.so": [SCALE]})
     plugins.load_plugin_libraries([_library("scale.so")])
