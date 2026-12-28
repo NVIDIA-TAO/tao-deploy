@@ -4,10 +4,12 @@
 
 The compiled engines (every one, or those the request's ``graphs`` names) are read from the Job with their
 ``engine.json`` and must run here (the TensorRT version, platform and compute capability they were built for:
-``ops.hardware.check_runs_here``). They are loaded together, as the deployment holds them, at the deployment's
-batch (``params.batch`` when the deployment sets none); each one's ``memory_mb`` is the device memory its engine,
-execution context and I/O buffers took. Each engine is then timed alone with CUDA events on inputs of its shapes
-and types (``ops.cuda.timing``): untimed warm-up runs, then the median and p95 of the timed runs.
+``ops.hardware.check_runs_here``); the plugin libraries the compile result names are loaded first
+(``ops.trt.plugins``), and an engine whose ``engine.json`` lists a library the result does not name is refused.
+They are loaded together, as the deployment holds them, at the deployment's batch (``params.batch`` when the
+deployment sets none); each one's ``memory_mb`` is the device memory its engine, execution context and I/O buffers
+took. Each engine is then timed alone with CUDA events on inputs of its shapes and types (``ops.cuda.timing``):
+untimed warm-up runs, then the median and p95 of the timed runs.
 
 ``params.combine`` says which numbers are the measurement: ``sum``, every timed graph's added (one batch through
 each graph in turn), or one graph's; each graph's own numbers are under ``measured.graphs``. ``holds``: every
@@ -19,21 +21,21 @@ import logging
 import re
 from collections.abc import Mapping, Sequence
 from contextlib import ExitStack
-from dataclasses import dataclass
 from typing import Any
 
 from khai.core.cv.kpi import SYSTEM_TASK, guards_hold
 from khai.core.cv.schema.components import CompiledEngine, DeploymentCheck, EngineMeasureRequest
-from khai.core.cv.schema.deploy import EngineMetadata, parse_engine_metadata
 from khai.core.cv.vocab import ErrorCode, Method, Runtime
 from khai.core.errors import CapabilityError, ValidationError
 from khai.op.documents import SCHEMA_VERSION
 from khai.op.methods.measure import MeasureMethod
 from khai.op.registry import register
+from khai_deploy.ops.compiled import StagedEngine, needed_plugins, plugin_libraries, staged_engine
 from khai_deploy.ops.cuda.context import CudaContext, cuda_context
 from khai_deploy.ops.cuda.timing import Timing, summarize, time_runs
 from khai_deploy.ops.hardware import check_runs_here, hardware_profile
 from khai_deploy.ops.trt.engine import EngineRunner
+from khai_deploy.ops.trt.plugins import load_plugin_libraries
 
 LOG = logging.getLogger(__name__)
 DEVICE = 0  # the Job's GPU: the first the container sees
@@ -45,15 +47,6 @@ MIB = 1 << 20
 MS_PER_S = 1000.0
 
 
-@dataclass(frozen=True)
-class _Engine:
-    """One compiled engine to time: its graph, its ``engine.json`` and its bytes."""
-
-    graph: str
-    metadata: EngineMetadata
-    serialized: bytes
-
-
 @register(Method.TRT_LATENCY)
 class TrtLatency(MeasureMethod):
     """Time TensorRT engines: median and p95 latency, throughput and device memory."""
@@ -63,10 +56,11 @@ class TrtLatency(MeasureMethod):
         checkpoint the engines came from and whether the KPI's ``system`` guards hold on it.
 
         ``invalid_arguments`` outside a Job, for an invalid request, an unknown graph or ``combine`` graph, engines
-        that are not staged or do not match their ``engine.json``, an engine built for another GPU or TensorRT, or
-        a batch an engine does not take; ``checksum_mismatch`` for a staged file whose digest differs;
-        ``not_implemented`` for a runtime other than TensorRT or ``use_samples``; ``not_available`` without a GPU,
-        pycuda or TensorRT; ``op_failed`` when TensorRT cannot run an engine.
+        that are not staged or do not match their ``engine.json``, an engine built for another GPU or TensorRT, a
+        plugin library an engine needs that the compile result does not name or that cannot be loaded
+        (``ops.trt.plugins``), or a batch an engine does not take; ``checksum_mismatch`` for a staged file whose
+        digest differs; ``not_implemented`` for a runtime other than TensorRT or ``use_samples``; ``not_available``
+        without a GPU, pycuda or TensorRT; ``op_failed`` when TensorRT cannot run an engine.
         """
         if context is None:
             raise ValidationError(ErrorCode.INVALID_ARGUMENTS.value,
@@ -86,12 +80,16 @@ class TrtLatency(MeasureMethod):
         entries = self._selected(parsed.compiled.engines, parsed.graphs)
         combine = self._combine([entry.graph for entry in entries])
         batch = deployment.batch or self.params["batch"]
-        engines = [self._load(entry, context.artifacts) for entry in entries]
+        engines = [staged_engine(entry, context.artifacts) for entry in entries]
+        references = [reference.to_json() for reference in parsed.compiled.plugins]
+        needed_plugins(engines, references)
+        libraries = plugin_libraries(references, context.artifacts)
         with cuda_context(DEVICE) as device:
             here = hardware_profile(device)
             for engine in engines:
                 check_runs_here(engine.metadata.hardware.to_json(), engine.metadata.build.hardware_compatibility,
                                 here, engine.graph)
+            load_plugin_libraries(libraries)
             graphs = self._measure(engines, device, batch)
         measured = {**self._combined(graphs, combine, batch), "combine": combine, "graphs": graphs}
         guards = [guard.to_json() for guard in parsed.guards if guard.task == SYSTEM_TASK]
@@ -128,27 +126,7 @@ class TrtLatency(MeasureMethod):
                                   f"({', '.join(graphs)})")
         return combine
 
-    @staticmethod
-    def _load(entry: CompiledEngine, artifacts: Any) -> _Engine:
-        """``entry``'s ``engine.json`` and engine bytes, from the Job's inputs; the engine is the one its
-        ``engine.json`` describes.
-        """
-        try:
-            metadata = parse_engine_metadata(artifacts.read_json(entry.metadata.to_json()))
-            serialized = artifacts.path(entry.engine.to_json()).read_bytes()
-        except FileNotFoundError:
-            raise ValidationError(ErrorCode.INVALID_ARGUMENTS.value,
-                                  f"the engine of graph {entry.graph} or its engine.json is not staged for this "
-                                  f"Job") from None
-        except ValueError as error:
-            code = ErrorCode.CHECKSUM_MISMATCH if "digest mismatch" in str(error) else ErrorCode.INVALID_ARGUMENTS
-            raise ValidationError(code.value, f"graph {entry.graph}: {error}") from None
-        if metadata.engine.sha256 != entry.engine.sha256 or metadata.source.graph != entry.graph:
-            raise ValidationError(ErrorCode.INVALID_ARGUMENTS.value,
-                                  f"the engine.json of graph {entry.graph} describes another engine")
-        return _Engine(entry.graph, metadata, serialized)
-
-    def _measure(self, engines: Sequence[_Engine], device: CudaContext, batch: int) -> dict[str, dict[str, float]]:
+    def _measure(self, engines: Sequence[StagedEngine], device: CudaContext, batch: int) -> dict[str, dict[str, float]]:
         """Each engine's numbers at ``batch``: loaded together (the device memory each one took), then timed alone."""
         graphs: dict[str, dict[str, float]] = {}
         with ExitStack() as stack:

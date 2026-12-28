@@ -27,6 +27,7 @@ from khai.core.cv.vocab import ArtifactSchema, ErrorCode, Hook, Method, Runtime
 from khai.core.errors import CapabilityError, KhaiError, ValidationError
 from khai.op.documents import SCHEMA_VERSION
 from khai.op.registry import register
+from khai_deploy.ops.compiled import plugin_libraries
 from khai_deploy.ops.cuda.context import cuda_context
 from khai_deploy.ops.exported import StagedExport, batch_axis, select_graphs, stage_export
 from khai_deploy.ops.hardware import hardware_profile
@@ -35,7 +36,7 @@ from khai_deploy.ops.methods.compile.base import CompileMethod
 from khai_deploy.ops.trt import runtime
 from khai_deploy.ops.trt.builder import BuildOptions, BuiltEngine, build_engine
 from khai_deploy.ops.trt.inspect import io_tensors, layer_counts
-from khai_deploy.ops.trt.plugins import PluginLibrary, load_plugin_libraries
+from khai_deploy.ops.trt.plugins import load_plugin_libraries
 
 LOG = logging.getLogger(__name__)
 DEVICE = 0  # the Job's GPU: the first the container sees
@@ -76,7 +77,7 @@ class TensorRT(CompileMethod):
         for graph in graphs:
             self._check_batch(staged.metadata, graph, deployment.batch)
         cache = self._earlier_cache(request.get("timing_cache"), context)
-        libraries = self._plugin_libraries(request.get("plugins") or [], context)
+        libraries = plugin_libraries(request.get("plugins") or [], context.artifacts)
         engines, built_seconds = [], 0.0
         with cuda_context(DEVICE) as device:
             hardware = hardware_profile(device)
@@ -144,22 +145,6 @@ class TensorRT(CompileMethod):
                                   "The timing cache is not staged for this Job") from None
         except ValueError as error:
             raise ValidationError(ErrorCode.CHECKSUM_MISMATCH.value, f"timing cache: {error}") from None
-
-    def _plugin_libraries(self, references: Sequence[Mapping[str, str]], context: Any) -> list[PluginLibrary]:
-        """Where the Job holds each plugin library of the request; ``invalid_arguments`` for one not staged,
-        ``checksum_mismatch`` for one whose bytes are not its digest.
-        """
-        libraries = []
-        for reference in references:
-            try:
-                path = context.artifacts.path(reference)
-            except FileNotFoundError:
-                raise ValidationError(ErrorCode.INVALID_ARGUMENTS.value,
-                                      f"plugin library {reference['sha256'][:12]} is not staged for this Job") from None
-            except ValueError as error:
-                raise ValidationError(ErrorCode.CHECKSUM_MISMATCH.value, f"plugin library: {error}") from None
-            libraries.append(PluginLibrary(sha256=reference["sha256"], path=path))
-        return libraries
 
     def _check_platform(self, hardware: Mapping[str, Any]) -> None:
         """A Jetson builds for its own GPU only: ``invalid_arguments`` for another hardware compatibility."""

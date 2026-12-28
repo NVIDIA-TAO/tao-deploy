@@ -8,7 +8,8 @@ which GPU names are the deployment's device; how the graphs' numbers combine. On
 compile Job then a ``student.check-deployment`` Job, run the way ``khai-op run`` runs them under
 ``KHAI_STACK=deploy``, time the tiny engines and judge the KPI's ``system`` guards; ``combine`` reports one graph;
 ``graphs`` times some; the deployment batch or ``params.batch`` is timed; an engine built for another TensorRT, or a
-batch it does not take, is refused.
+batch it does not take, is refused; an engine with a plugin layer is timed with its plugin library loaded first, and
+refused when the compile result does not name the library.
 """
 import hashlib
 import json
@@ -204,3 +205,21 @@ def test_a_batch_an_engine_does_not_take_and_an_engine_for_another_tensorrt_are_
     engines = [{**entry, "metadata": _ref(sha, "model-engine-metadata")}, *result["engines"][1:]]
     _refused("invalid_arguments", "engine image cannot run on this worker: it was built with TensorRT 9.0.0",
              _method(), _request({**result, "engines": engines}), context)
+
+
+@pytest.mark.gpu
+def test_an_engine_with_a_plugin_layer_is_timed_with_its_plugin_library(graphs, jobs, plugin_library, tmp_path):
+    context = _context(tmp_path / "compile")
+    library = jobs.put(tmp_path / "compile" / "inputs", plugin_library.read_bytes(), "trt-plugin-library")
+    exported = jobs.plugin_export(graphs).stage(tmp_path / "compile" / "inputs")
+    request = {"schema_version": 1, "model": "tiny", "exported": exported, "deployment": DEPLOYMENT,
+               "plugins": [library]}
+    result = registry.get(Module.COMPILE, "tensorrt")(COMPILE).run(request, context)
+    objects = context.artifacts.root
+    staged = _staged((result, objects), tmp_path / "measure")
+    shutil.copy(plugin_library, tmp_path / "measure" / "inputs" / library["sha256"])
+    check = _method().run(_request(result), staged)
+    assert check["measured"]["graphs"]["scale"]["latency_ms"] > 0
+    without = {**result, "plugins": []}
+    _refused("invalid_arguments", r"the engine of graph scale needs plugin library [0-9a-f]{12}, which the compile "
+             "result does not name", _method(), _request(without), _staged((result, objects), tmp_path / "without"))

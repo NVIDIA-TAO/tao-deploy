@@ -36,7 +36,9 @@ deployment.
 Builds every graph of the export (or those the request's `graphs` names) strongly typed on the Job's GPU: the
 export's types decide each layer's precision, so the engine runs at the export's precision. Params (`methods.compile`):
 `workspace_mb`, `optimization_level`, `batch` (`min` / `opt` / `max` of the dynamic batch axis), `hardware_compatibility`,
-`timing_cache`, `strict_precision`. The Job fails typed, before any build, when:
+`timing_cache`, `strict_precision`, `max_aux_streams` (unset: TensorRT decides). The request's `plugins`
+(`trt-plugin-library` objects) are loaded before the first build; `engine.json` lists them with the plugins each
+registers, and counts the plugin layers by type. The Job fails typed, before any build, when:
 
 | Cause | Error |
 |---|---|
@@ -44,6 +46,7 @@ export's types decide each layer's precision, so the engine runs at the export's
 | `deployment.precision` differs from the export's (with `strict_precision`; without it the build goes on at the export's) | `invalid_arguments` |
 | `deployment.batch` is outside `batch` (dynamic batch axis), or differs from the export's batch size (static) | `invalid_arguments` |
 | A graph has a dynamic axis other than the first, or `export.json` / a listed file does not check out | `invalid_arguments` / `checksum_mismatch` |
+| A plugin library is not staged, cannot be loaded, registers no plugin, or registers a plugin TensorRT's own library, an earlier library of the set or one loaded by an earlier build already registers (TensorRT keeps the first and drops the next silently) | `invalid_arguments` |
 | No GPU, pycuda or TensorRT in the container | `not_available` |
 
 A failed TensorRT build is `op_failed` with TensorRT's last errors. Building a large graph takes up to about 12 GB of
@@ -69,8 +72,12 @@ sizes and form factors do not count). The Job fails typed when:
 | A graph of `graphs` or `combine` is not a compiled (or timed) graph | `invalid_arguments` |
 | An engine or `engine.json` is not staged, or they do not match | `invalid_arguments` / `checksum_mismatch` |
 | An engine was built for another TensorRT version, platform or compute capability | `invalid_arguments` |
+| An engine's `engine.json` lists a plugin library `compiled.plugins` does not name, or a library is not staged or cannot be loaded | `invalid_arguments` |
 | The batch is outside an engine's batch range, or not a static engine's batch | `invalid_arguments` |
 | No GPU, pycuda or TensorRT in the container | `not_available` |
+
+The plugin libraries `compiled.plugins` names are loaded before the engines, with the same check as
+`compile.tensorrt`'s.
 
 ## Not built yet
 

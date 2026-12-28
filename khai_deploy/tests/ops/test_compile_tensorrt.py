@@ -180,19 +180,10 @@ def test_a_later_build_reuses_the_kept_timing_cache_and_strict_precision_off_bui
     assert artifacts.read_json(unkept["engines"][0]["metadata"])["timing_cache"] is None
 
 
-def _plugin_export(jobs, graphs):
-    """An Export of the KhaiScale plugin graph (FP16, ``x`` -> 2 * x)."""
-    graph = graphs.plugin()
-    return jobs.Export({graph.name: graph.read_bytes()}, [
-        ("scale", graph.name, (), [jobs.tensor("x", "float16", ["batch", 16])],
-         [jobs.tensor("y", "float16", ["batch", 16])]),
-    ], jobs.FP16)
-
-
 @pytest.mark.gpu
 def test_a_graph_with_a_plugin_node_builds_with_its_library_and_the_aux_streams_asked(graphs, jobs, engine_run,
                                                                                       plugin_library, tmp_path):
-    export, content = _plugin_export(jobs, graphs), plugin_library.read_bytes()
+    export, content = jobs.plugin_export(graphs), plugin_library.read_bytes()
     libraries = {"library": content, "copy": content + b"\0another build"}  # same plugin, another digest
     runs = iter(range(4))
 

@@ -324,6 +324,14 @@ def tiny_export(graphs: "Graphs", quantization=FP16) -> Export:
     ], quantization)
 
 
+def plugin_export(graphs: "Graphs") -> Export:
+    """An Export of the KhaiScale plugin graph ``scale`` (FP16, ``x`` -> 2 * x)."""
+    graph = graphs.plugin()
+    return Export({graph.name: graph.read_bytes()}, [
+        ("scale", graph.name, (), [tensor("x", "float16", ["batch", 16])], [tensor("y", "float16", ["batch", 16])]),
+    ], FP16)
+
+
 def run_job(root: Path, step: str, operation: str, component: str, methods: dict,
             request: Callable[[Path], dict]) -> tuple:
     """Run a component Job as ``khai-op run`` does, under KHAI_STACK=deploy, in a Job directory laid out as the host
@@ -351,6 +359,7 @@ def run_job(root: Path, step: str, operation: str, component: str, methods: dict
 
 @pytest.fixture
 def jobs():
-    """Job support: ``Export``, ``tensor``, ``put``, ``tiny_export(graphs)``, ``run_job(...)``, ``SOURCE``, ``FP16``."""
-    return SimpleNamespace(Export=Export, tensor=tensor, put=put, tiny_export=tiny_export, run_job=run_job,
-                           SOURCE=SOURCE, FP16=FP16)
+    """Job support: ``Export``, ``tensor``, ``put``, ``tiny_export(graphs)``, ``plugin_export(graphs)``,
+    ``run_job(...)``, ``SOURCE``, ``FP16``."""
+    return SimpleNamespace(Export=Export, tensor=tensor, put=put, tiny_export=tiny_export,
+                           plugin_export=plugin_export, run_job=run_job, SOURCE=SOURCE, FP16=FP16)
