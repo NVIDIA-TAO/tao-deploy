@@ -129,19 +129,32 @@ with it and compare the outputs (`run_engine`). It fails typed when:
 
 ## Jobs and commands
 
-Every op runs as a Job (`khai-op run --job job.json ...`). `build_plugin` is also a command, for a workflow step or a
-shell that has no Job; it runs the same method:
+Every op runs as a Job (`khai-op run --job job.json ...`). `build_plugin`, `compile` and `run_engine` are also commands,
+for a workflow step or a shell that has no Job; each runs the same method, and takes what the one before it wrote:
 
 ```bash
-khai-op build_plugin --sources plugin/ --define FFS_UP_EXPLICIT=1 --output out/
-khai-op build_plugin --request request.json --output out/   # a PluginBuildRequest whose files have file:// URIs
+khai-op build_plugin --sources plugin/ --define FFS_UP_EXPLICIT=1 --output plugin_out/
+khai-op compile --exported export/ --plugins plugin_out/libplugins.so --param optimization_level=5 --output engine/
+khai-op run_engine --compiled engine/ --samples samples/ --output run/
 ```
 
-It writes `libplugins.so`, `build.log` and `build.json` into `--output`; `build.json` is the `PluginBuild`, naming the
-two files beside it as `{"path", "schema"}`. The macros of `--defines` (a JSON file) and `--define` go over the
-request's. The method and its params are those of `--values` (what `python -m khai.core.cv values` prints), else khai's
-shipped defaults. The compiler's output and the reason of a failure go to stderr; the exit code is the Job's: 2 for
-`invalid_arguments`, 1 for any other failure.
+| Command | Takes | Writes into `--output` |
+|---|---|---|
+| `build_plugin` | `--sources` (files or a folder), `--defines` (a JSON file), `--define NAME=VALUE` | `libplugins.so`, `build.log`, `build.json` |
+| `compile` | `--exported` (an export's folder, its `export.json`, or the export step's result), `--plugins`, `--graphs`, `--timing-cache`, `--deployment` (a JSON file; default: this machine's GPU) | `<graph>.engine`, `<graph>.engine.json`, `timing_cache.bin`, `plugins/`, `compile.json` |
+| `run_engine` | `--compiled` (`compile`'s folder or `compile.json`), `--samples` (a folder of `<sample>/<input>.npy`, or a JSON list of `{id, inputs}`), `--graph` | `outputs/<sample>/<output>.npy`, `outputs.json` (the manifest), `run_engine.json` |
+
+- `--request FILE` takes the op's whole request instead, the one a Job carries; the other options go over it.
+- The last JSON file of each row is the op's result, also printed on stdout. It names the files beside it as
+  `{"path", "schema"}`. A document given to a command may name its files that way or by reference with a `file://` URI,
+  whose digest is checked.
+- Params: `--param NAME=VALUE` and `--params FILE` go over those of `--values` (what `python -m khai.core.cv values`
+  prints), else over khai's shipped defaults. A nested param changes only the keys given: `--param 'batch={"opt": 2}'`.
+- `compile` checks the graph against its `export.json` (digest, size, tensor names). After editing an ONNX file, e.g. to
+  put a plugin's node in it, update its `export.json` too.
+- A `/` or another character a file name cannot hold becomes `_` in `<output>.npy`; `outputs.json` has the tensor's name.
+- Logs and the reason of a failure go to stderr; the exit code is the Job's: 2 for `invalid_arguments`, 3 for
+  `not_implemented`, 20 for any other failure.
 
 ## Not built yet
 

@@ -25,7 +25,8 @@ from khai.core.cv.vocab import Module
 from khai.core.errors import KhaiError
 from khai.op import cli, plugins, registry
 from khai.op.jobs.jobs import JobArtifacts, JobContext
-from khai_deploy.ops import commands
+from khai_deploy.ops.commands import base
+from khai_deploy.ops.commands.build_plugin import build_plugin
 from khai_deploy.ops.cuda import nvcc
 
 PARAMS = method_params(Module.BUILD_PLUGIN, "nvcc")
@@ -171,7 +172,7 @@ def asked(monkeypatch):
                 files[key] = context.artifacts.put_file(context.workspace / key, schema)
             return {"schema_version": 1, **files, "plugins": [{"name": "P", "version": "1"}]}
 
-    monkeypatch.setattr(commands.registry, "get", lambda module, name: Method)
+    monkeypatch.setattr(base.registry, "get", lambda module, name: Method)
     return seen
 
 
@@ -187,7 +188,7 @@ def test_the_command_takes_folders_and_files_and_writes_its_results_under_fixed_
     folder = _write(tmp_path / "tree", {"src/a.cu": "a", "b.cuh": "b", ".git/config": "no", "src/.a.swp": "no"})
     _write(tmp_path, {"c.cu": "c", "defines.json": '{"X": 1, "Y": "2"}'})
     output = tmp_path / "out" / "new"
-    commands.build_plugin(["--sources", str(folder), str(tmp_path / "c.cu"),
+    build_plugin(["--sources", str(folder), str(tmp_path / "c.cu"),
                            "--defines", str(tmp_path / "defines.json"), "--define", "Y=3",
                            "--define", "Z", "--define", "E=", "--output", str(output)])
     assert asked["sources"] == {"b.cuh": "b", "src/a.cu": "a", "c.cu": "c"}
@@ -215,7 +216,7 @@ def test_the_command_takes_a_request_whose_files_are_where_their_uris_say(asked,
     params = {**PARAMS, "optimization_level": 1}
     values = _write(tmp_path, {"values.json": json.dumps(
         {"options": {"methods": {"build_plugin": {"name": "nvcc", "params": params}}}})}) / "values.json"
-    commands.build_plugin(["--request", str(_request_file(tmp_path)), "--define", "Y=2", "--values", str(values),
+    build_plugin(["--request", str(_request_file(tmp_path)), "--define", "Y=2", "--values", str(values),
                            "--output", str(tmp_path / "out")])
     assert asked["sources"] == {"src/a.cu": "a"} and asked["params"] == params
     assert asked["request"]["defines"] == {"X": 1, "Y": "2"}
@@ -225,17 +226,26 @@ def test_the_command_takes_a_request_whose_files_are_where_their_uris_say(asked,
     (lambda folder: ["--sources", str(folder / "none.cu")], Exit.USAGE, "no such file or folder"),
     (lambda folder: ["--request", str(folder / "none.json")], Exit.USAGE, "--request"),
     (lambda folder: ["--request", str(_write(folder, {"r.json": "[]"}) / "r.json")], Exit.USAGE, "not a JSON object"),
-    (lambda folder: ["--request", str(_write(folder, {"r.json": '{"sources": 1}'}) / "r.json")], Exit.USAGE, "Invalid"),
+    (lambda folder: ["--request", str(_write(folder, {"r.json": '{"defines": [1]}'}) / "r.json"), "--define", "A"],
+     Exit.USAGE, "defines: not an object"),
     (lambda folder: ["--request", str(_request_file(folder, sha256="0" * 64))], Exit.FAILED, "checksum_mismatch"),
     (lambda folder: ["--sources", str(_write(folder, {"a.cu": "a"}) / "a.cu"), "--values",
                      str(_write(folder, {"v.json": "{}"}) / "v.json")], Exit.USAGE, "options.methods.build_plugin"),
 ])
 def test_a_command_that_fails_says_why_last_and_exits_as_the_job_does(asked, tmp_path, capsys, arguments, code, reason):
     with pytest.raises(SystemExit) as raised:
-        commands.build_plugin([*arguments(tmp_path), "--output", str(tmp_path / "out")])
+        build_plugin([*arguments(tmp_path), "--output", str(tmp_path / "out")])
     assert raised.value.code == code
     assert reason in capsys.readouterr().err.splitlines()[-1]
     assert not (tmp_path / "out").exists()
+
+
+def test_a_request_document_that_is_not_one_is_refused_by_the_op(tmp_path, capsys):
+    request = _write(tmp_path, {"r.json": '{"schema_version": 1, "sources": 1}'}) / "r.json"
+    with pytest.raises(SystemExit) as raised:
+        build_plugin(["--request", str(request), "--output", str(tmp_path / "out")])
+    assert raised.value.code == Exit.USAGE
+    assert "Invalid plugin build request: sources" in capsys.readouterr().err.splitlines()[-1]
 
 
 def test_khai_op_offers_the_command_of_the_deploy_stack(monkeypatch, capsys):

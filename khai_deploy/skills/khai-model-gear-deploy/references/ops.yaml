@@ -16,7 +16,7 @@ ops:
   - name: compile
     summary: Build an engine for the deployment target from each graph of the chosen student's export.
     stack: deploy
-    started_by: [model-gear/compile]
+    started_by: [compile]                    # also a command: khai-op compile --exported ... --output ...
     components: [student.compile]
     # CompileRequest: the step sends the exported slot (the export step's whole result) and the deployment;
     # graphs (default every graph), timing_cache and plugins (TensorRT plugin libraries, loaded in order after
@@ -27,7 +27,7 @@ ops:
   - name: run_engine
     summary: Run one compiled engine on samples of input tensors and keep every output as it came out.
     stack: deploy
-    started_by: []                           # no model gear step starts it yet: the agent's tool (plan task 3.2)
+    started_by: []                           # also a command: khai-op run_engine --compiled ... --samples ...
     components: [student.run-engine]
     # EngineRunRequest: the compile result (engines, engine.json, plugin libraries), the graph (needed when the
     # compile has several engines) and the samples, each an id and an .npy per engine input, fed as it is.
