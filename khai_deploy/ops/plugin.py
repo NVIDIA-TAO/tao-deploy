@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""The deploy stack's plug-in: the compile and measure methods."""
+"""The deploy stack's plug-in: the compile, measure and run_engine methods."""
 
 from pathlib import Path
 
@@ -15,19 +15,20 @@ _ROOT = Path(__file__).resolve().parent
 PACK_BACKED = {
     ComponentId.COMPILER: (ComponentKind.COMPILER, Module.COMPILE),
     ComponentId.DEPLOYMENT_CHECKER: (ComponentKind.DEPLOYMENT_CHECKER, Module.MEASURE),
+    ComponentId.ENGINE_RUNNER: (ComponentKind.ENGINE_RUNNER, Module.RUN_ENGINE),
 }
 
 
 def _register(tables: Registries) -> None:
     """Import the deploy stack's method packages and offer its pack-backed Job components."""
-    load("khai_deploy.ops.methods")  # registers the compile and measure methods
+    load("khai_deploy.ops.methods")  # registers the compile, measure and run_engine methods
 
     tables.components.append(method_components(PACK_BACKED))
 
 
 PLUGIN = StackPlugin(
     name="deploy",
-    operations=frozenset({Operation.COMPILE, Operation.MEASURE}),
+    operations=frozenset({Operation.COMPILE, Operation.MEASURE, Operation.RUN_ENGINE}),
     packs_root=None,
     register=_register,
     shared_sources=(),

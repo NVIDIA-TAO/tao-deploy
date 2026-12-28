@@ -79,6 +79,27 @@ sizes and form factors do not count). The Job fails typed when:
 The plugin libraries `compiled.plugins` names are loaded before the engines, with the same check as
 `compile.tensorrt`'s.
 
+## `run_engine.tensorrt`
+
+Runs one compiled engine (`EngineRunRequest`: the engine of `graph`, or the only one of `compiled`) on samples of
+input tensors on the Job's GPU, as the `student.run-engine` component, and keeps every output as it came out
+(`EngineOutputs`). Each sample has an `id` and, for each engine input by name, an `.npy` (`model-input-tensor`) that
+is fed as it is: no cast, no preprocessing. The plugin libraries `compiled.plugins` names are loaded first. After
+`warmup_runs` untimed runs on the first sample (params `methods.run_engine`), each sample runs once; each output is
+written as an `.npy` of the engine's element type and shape (`model-output-tensor`), and the manifest
+(`khai.engine-outputs.v1`, the result's `outputs`) names them by sample and output, in the request's order, with the
+engine's digest and the GPU. Nothing is timed: timing is `measure`'s. Every sample is checked before the GPU is
+used; the Job fails typed when:
+
+| Cause | Error |
+|---|---|
+| `graph` is missing while `compiled` has several engines, names no compiled engine, or a sample id repeats | `invalid_arguments` |
+| The engine, its `engine.json` or a plugin library is not staged, or they do not match | `invalid_arguments` / `checksum_mismatch` |
+| The engine was built for another TensorRT version, platform or compute capability | `invalid_arguments` |
+| The engine needs a plugin library `compiled.plugins` does not name, or a library cannot be loaded | `invalid_arguments` |
+| A sample's inputs are not the engine's (missing or extra names), not staged, not `.npy`, of another element type or shape, of a batch outside the profile, or of different batches | `invalid_arguments` / `checksum_mismatch` |
+| No GPU, pycuda or TensorRT in the container | `not_available` |
+
 ## Not built yet
 
 | What | Behaviour |

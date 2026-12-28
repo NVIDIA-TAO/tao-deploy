@@ -15,7 +15,7 @@ operation runtime in `khai.op`.
 
 | path | what |
 |---|---|
-| `ops/` | the `khai.stacks` "deploy" plug-in: the compile methods, runs in the deploy container |
+| `ops/` | the `khai.stacks` "deploy" plug-in: the compile, measure and run_engine methods, runs in the deploy container |
 | `ops/cuda/` | the CUDA layer through pycuda: `context.py` (the device's primary context, pushed and popped) |
 | `ops/trt/` | the TensorRT layer: `runtime.py` (TensorRT loaded lazily, the process's logger into the Job's log) |
 | `skills/khai-model-gear-deploy/` | the gear's SKILL.md and `references/ops.yaml`, shipped as package data |

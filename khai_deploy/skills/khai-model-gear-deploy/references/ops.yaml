@@ -1,5 +1,5 @@
-# The model gear's ops in this image. `started_by` names KHAI's step cards (khai/skills/<skill>/skill.yaml) that
-# start an op. tests/gear/test_ops_yaml.py checks this file against the cards and against `khai-op describe`.
+# The ops this gear package starts as Jobs. tests/gear/test_ops_yaml.py checks it against the builders and
+# against `khai-op describe`. measure_students is not built and starts nothing; no step starts run_engine yet.
 ops:
   - name: measure
     summary: Time the engines of a model on the GPU they were built for, and say whether the limits hold.
@@ -23,3 +23,13 @@ ops:
     inputs: [schema_version, model, exported, deployment, graphs, timing_cache, plugins]
     outputs: [engines, checkpoint, precision, hardware, timing_cache, plugins]  # Compiled: the engine slot reads it
     methods: [tensorrt]                      # strongly typed TensorRT build on the Job's GPU (runtime trt only)
+  - name: run_engine
+    summary: Run one compiled engine on samples of input tensors and keep every output as it came out.
+    stack: deploy
+    started_by: []                           # no model gear step starts it yet: the agent's tool (plan task 3.2)
+    components: [student.run-engine]
+    # EngineRunRequest: the compile result (engines, engine.json, plugin libraries), the graph (needed when the
+    # compile has several engines) and the samples, each an id and an .npy per engine input, fed as it is.
+    inputs: [schema_version, model, compiled, graph, samples]
+    outputs: [graph, outputs, samples, checkpoint, hardware]  # EngineOutputs: outputs is the manifest
+    methods: [tensorrt]                      # each sample once after warm-up runs, on the Job's GPU
