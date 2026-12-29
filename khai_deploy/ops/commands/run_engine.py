@@ -9,20 +9,20 @@ from typing import Any
 
 from khai.core.cv.vocab import ArtifactSchema, ErrorCode, Module, Operation
 from khai.core.errors import ValidationError
-from khai.op.documents import SCHEMA_VERSION
-from khai.op.jobs import JobArtifacts, JobContext
-from khai_deploy.ops.commands.base import (
+from khai.op.commands import (
+    TENSOR_SUFFIX,
     chosen_method,
     command_parser,
     execute,
     staged_document,
-    staged_file,
+    staged_samples,
     write_document,
     written,
 )
+from khai.op.documents import SCHEMA_VERSION
+from khai.op.jobs import JobArtifacts, JobContext
 from khai_deploy.ops.commands.compile import REPORT as COMPILE_REPORT, staged_compiled
 
-TENSOR_SUFFIX = ".npy"
 TENSOR_FOLDER, MANIFEST, REPORT = "outputs", "outputs.json", "run_engine.json"
 
 
@@ -55,7 +55,7 @@ def run_engine(argv: Sequence[str]) -> None:
             compiled, model = staged_compiled(args.compiled, artifacts)
             request = {"schema_version": SCHEMA_VERSION, "model": model, "compiled": compiled}
         if args.samples:
-            request["samples"] = _samples(args.samples, artifacts)
+            request["samples"] = staged_samples(args.samples, artifacts)
         if args.graph:
             request["graph"] = args.graph
         result = chosen_method(Module.RUN_ENGINE, args).run(request, context)
@@ -64,23 +64,6 @@ def run_engine(argv: Sequence[str]) -> None:
         return {**result, "outputs": {"path": MANIFEST, "schema": result["outputs"]["schema"]}}
 
     execute(run, args.output, REPORT)
-
-
-def _samples(path: Path, artifacts: JobArtifacts) -> list[dict[str, Any]]:
-    """The request's ``samples``: the JSON list in ``path``, or a sample per folder in ``path``, with an input per
-    ``.npy`` file in it.
-    """
-    if not path.is_dir():
-        return staged_document(path, "--samples", artifacts, list)
-    samples = []
-    for folder in sorted(child for child in path.iterdir() if child.is_dir() and not child.name.startswith(".")):
-        tensors = {file.name.removesuffix(TENSOR_SUFFIX): staged_file(file, ArtifactSchema.INPUT_TENSOR, artifacts)
-                   for file in sorted(folder.glob(f"*{TENSOR_SUFFIX}"))}
-        samples.append({"id": folder.name, "inputs": tensors})
-    if not samples:
-        raise ValidationError(ErrorCode.INVALID_ARGUMENTS.value,
-                              f"--samples {path}: no <sample>/<input>{TENSOR_SUFFIX} files")
-    return samples
 
 
 def _written(manifest: Mapping[str, Any], output: Path, artifacts: JobArtifacts) -> dict[str, Any]:

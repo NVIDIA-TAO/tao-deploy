@@ -7,9 +7,7 @@ from typing import Any
 
 from khai.core.cv.vocab import ArtifactSchema, ErrorCode, Module, Operation
 from khai.core.errors import ValidationError
-from khai.op.documents import SCHEMA_VERSION
-from khai.op.jobs import JobArtifacts, JobContext
-from khai_deploy.ops.commands.base import (
+from khai.op.commands import (
     chosen_method,
     command_parser,
     execute,
@@ -18,6 +16,8 @@ from khai_deploy.ops.commands.base import (
     staged_file,
     written,
 )
+from khai.op.documents import SCHEMA_VERSION
+from khai.op.jobs import JobArtifacts, JobContext
 
 LIBRARY, LOG, REPORT = "libplugins.so", "build.log", "build.json"
 

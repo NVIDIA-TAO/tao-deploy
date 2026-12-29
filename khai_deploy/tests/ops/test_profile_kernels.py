@@ -20,7 +20,7 @@ from khai.core.cv.vocab import Module
 from khai.core.errors import KhaiError
 from khai.op import plugins, registry
 from khai_deploy.ops import ncu, nsys
-from khai_deploy.ops.commands import base
+from khai.op import commands as base
 from khai_deploy.ops.commands.profile_kernels import profile_kernels
 from khai_deploy.ops.methods.profile_kernels import ncu as method
 

@@ -7,9 +7,9 @@ from pathlib import Path
 from typing import Any
 
 from khai.core.cv.vocab import Module, Operation
+from khai.op.commands import chosen_method, command_parser, execute, staged_document, written
 from khai.op.documents import SCHEMA_VERSION
 from khai.op.jobs import JobContext
-from khai_deploy.ops.commands.base import chosen_method, command_parser, execute, staged_document, written
 from khai_deploy.ops.commands.compile import REPORT as COMPILE_REPORT, staged_compiled
 
 TRACE, REPORT = "counters.ncu-rep", "profile_kernels.json"

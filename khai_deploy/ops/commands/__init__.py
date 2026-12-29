@@ -4,7 +4,7 @@
 
 A command does what the operation's Job does, with the same method: it stages the files it is given, runs the method and
 writes the result document and the files it names into ``--output``. One file each: ``build_plugin``, ``compile``,
-``run_engine``, ``measure``, ``profile_engine`` and ``profile_kernels``; what they share is ``base``.
+``run_engine``, ``measure``, ``profile_engine`` and ``profile_kernels``; what they share is ``khai.op.commands``.
 
 The result document names the files written beside it as ``{"path": ..., "schema": ...}``, the path below its folder. A
 command reads such a document of another command, and one whose references are ``file://`` URIs (a Job's, or a workflow

@@ -25,7 +25,7 @@ from khai.core.cv.vocab import Module
 from khai.core.errors import KhaiError
 from khai.op import cli, plugins, registry
 from khai.op.jobs.jobs import JobArtifacts, JobContext
-from khai_deploy.ops.commands import base
+from khai.op import commands as base
 from khai_deploy.ops.commands.build_plugin import build_plugin
 from khai_deploy.ops.cuda import nvcc
 

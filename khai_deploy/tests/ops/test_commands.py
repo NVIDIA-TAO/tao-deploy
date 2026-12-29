@@ -35,7 +35,7 @@ from khai.core.cv.schema.deploy import parse_engine_metadata, parse_engine_outpu
 from khai.core.cv.vocab import Module
 from khai.core.errors import KhaiError
 from khai.op import plugins
-from khai_deploy.ops.commands import base
+from khai.op import commands as base
 from khai_deploy.ops.commands.compile import compile_engines
 from khai_deploy.ops.commands.measure import measure
 from khai_deploy.ops.commands.profile_engine import profile_engine

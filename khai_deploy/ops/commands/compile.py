@@ -1,28 +1,27 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 """``khai-op compile``: an export -> a TensorRT engine per graph (``compile.tensorrt``)."""
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from khai.core.cv.schema.components import Compiled
-from khai.core.cv.schema.export import EXPORT_SCHEMA, ExportMetadata, parse_export_metadata
-from khai.core.cv.schema.packs import OutputFile
 from khai.core.cv.vocab import ArtifactSchema, ErrorCode, Module, Operation, Runtime
 from khai.core.errors import ValidationError
-from khai.op.documents import SCHEMA_VERSION
-from khai.op.jobs import JobArtifacts, JobContext
-from khai_deploy.ops.commands.base import (
+from khai.op.commands import (
+    EXPORT_FILE,
     chosen_method,
     command_parser,
     execute,
     read_json,
     staged_document,
+    staged_export,
     staged_file,
     written,
 )
+from khai.op.documents import SCHEMA_VERSION
+from khai.op.jobs import JobArtifacts, JobContext
 
-EXPORT_FILE = OutputFile.EXPORT_METADATA.value  # in the folder of an export
 TIMING_CACHE, PLUGIN_FOLDER, REPORT = "timing_cache.bin", "plugins", "compile.json"
 HERE = {"device": "local", "runtime": Runtime.TENSORRT.value}  # the engines are for this machine's GPU
 
@@ -53,7 +52,7 @@ def compile_engines(argv: Sequence[str]) -> None:
         if args.request:
             request = staged_document(args.request, "--request", artifacts)
         else:
-            exported, model = _exported(args.exported, artifacts)
+            exported, model = staged_export(args.exported, artifacts)
             request = {"schema_version": SCHEMA_VERSION, "model": model, "exported": exported, "deployment": HERE}
         if args.plugins:
             request["plugins"] = [staged_file(path, ArtifactSchema.TRT_PLUGIN_LIBRARY, artifacts)
@@ -82,37 +81,6 @@ def staged_compiled(path: Path, artifacts: JobArtifacts) -> tuple[dict[str, Any]
     except (KeyError, TypeError, ValueError) as error:
         raise ValidationError(ErrorCode.INVALID_ARGUMENTS.value, f"--compiled {path}: {error}") from None
     return compiled, model
-
-
-def _exported(path: Path, artifacts: JobArtifacts) -> tuple[dict[str, Any], str]:
-    """The ``Exported`` of ``path`` (an export's folder, its ``export.json`` or an ``Exported`` document), its files
-    staged, and the model it is of.
-    """
-    path = path / EXPORT_FILE if path.is_dir() else path
-    document = read_json(path, "--exported")
-    if document.get("schema") != EXPORT_SCHEMA:
-        exported = staged_document(path, "--exported", artifacts)
-        reference = exported.get("metadata")
-        if not isinstance(reference, Mapping) or "sha256" not in reference:
-            raise ValidationError(ErrorCode.INVALID_ARGUMENTS.value,
-                                  f"--exported {path}: neither an {EXPORT_FILE} nor an export step's result")
-        return exported, _metadata(lambda: artifacts.read_json(reference), path).model
-    metadata, folder = _metadata(lambda: document, path), path.parent
-    listed = [(entry, ArtifactSchema.EXPORT_SIDECAR) for entry in metadata.sidecars]
-    for graph in metadata.graphs:
-        listed += [(graph.file, ArtifactSchema.ONNX_MODEL),
-                   *((entry, ArtifactSchema.ONNX_DATA) for entry in graph.external_data)]
-    return {"schema_version": SCHEMA_VERSION, "metadata": staged_file(path, ArtifactSchema.EXPORT_METADATA, artifacts),
-            "files": [staged_file(folder / entry.path, schema, artifacts) for entry, schema in listed],
-            "provenance": {}}, metadata.model
-
-
-def _metadata(read: Callable[[], Any], path: Path) -> ExportMetadata:
-    """What ``read`` reads as ``export.json``; ``invalid_arguments`` when it is not one."""
-    try:
-        return parse_export_metadata(read())
-    except ValueError as error:
-        raise ValidationError(ErrorCode.INVALID_ARGUMENTS.value, f"--exported {path}: {error}") from None
 
 
 def _written(result: Mapping[str, Any], output: Path, artifacts: JobArtifacts) -> dict[str, Any]:

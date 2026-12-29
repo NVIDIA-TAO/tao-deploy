@@ -3,7 +3,7 @@
 """Build a TensorRT engine from each graph of an export, for the deployment target (``CompileRequest`` ->
 ``Compiled``).
 
-The export is checked and laid out in the Job's workspace (``ops.exported``); every graph is built strongly typed
+The export is checked and laid out in the Job's workspace (``khai.op.exported``); every graph is built strongly typed
 (``ops.trt.builder``) on the Job's GPU, so the export's precision is the engine's. The request's plugin libraries are
 checked (no plugin registered twice) and loaded before the first build (``ops.trt.plugins``), and every engine's
 ``engine.json`` (``ops.metadata``) records them; the result names them as the request gave them. The timing cache is
@@ -26,10 +26,10 @@ from khai.core.cv.schema.export import ExportMetadata, Graph
 from khai.core.cv.vocab import ArtifactSchema, ErrorCode, Hook, Method, Runtime
 from khai.core.errors import CapabilityError, KhaiError, ValidationError
 from khai.op.documents import SCHEMA_VERSION
+from khai.op.exported import StagedExport, batch_axis, select_graphs, stage_export
 from khai.op.registry import register
 from khai_deploy.ops.compiled import plugin_libraries
 from khai_deploy.ops.cuda.context import cuda_context
-from khai_deploy.ops.exported import StagedExport, batch_axis, select_graphs, stage_export
 from khai_deploy.ops.hardware import hardware_profile
 from khai_deploy.ops.metadata import engine_io, engine_metadata, producer
 from khai_deploy.ops.methods.compile.base import CompileMethod
@@ -54,7 +54,7 @@ class TensorRT(CompileMethod):
         Job, with the checkpoint the export came from, its precision, the GPU it was built on and the timing cache.
 
         ``invalid_arguments`` outside a Job, for an invalid request, an export that does not check out
-        (``ops.exported``), a deployment precision or batch the engine cannot have, a plugin library that is not
+        (``khai.op.exported``), a deployment precision or batch the engine cannot have, a plugin library that is not
         staged, cannot be loaded, registers no plugin or one another library registers (``ops.trt.plugins``), or a
         graph TensorRT refuses;
         ``not_implemented`` for a runtime other than TensorRT; ``not_available`` without a GPU, pycuda or TensorRT;
