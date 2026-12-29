@@ -1,7 +1,12 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""Build a TensorRT engine from one ONNX graph, always strongly typed: the graph's types (its Q/DQ nodes, its float16
-weights) decide every layer's precision, so no precision flag, calibrator or per-layer precision is set.
+"""Build a TensorRT engine from one ONNX graph, strongly typed or in FP16 (``BuildMode``).
+
+Strongly typed, the graph's types (its Q/DQ nodes, its float16 weights) decide every layer's precision. In FP16, as
+``trtexec --fp16``, TensorRT runs each layer in FP16 or FP32, whichever is faster, and in INT8 or FP8 where the graph
+has Q/DQ nodes; the graph's float types only say where it starts from. That also leaves TensorRT more ways to lay the
+tensors out, which is often but not always faster: on a Thor, Fast-FoundationStereo's FP16 graph gains 14 % with its two
+plugins and loses 1 % without. TensorRT 11 only builds strongly typed (``builds_fp16``).
 
 The graph is parsed from its file, so external data beside it is read in place. A dynamic batch axis (the first axis
 of an input, ``-1`` in the network) gets one optimization profile from the batch range; any other dynamic axis is
@@ -17,8 +22,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
 
-from khai.core.cv.schema.deploy import HardwareCompatibility
-from khai.core.cv.vocab import ErrorCode
+from khai.core.cv.loading import optional_module
+from khai.core.cv.schema.deploy import BuildMode, HardwareCompatibility
+from khai.core.cv.vocab import ErrorCode, Precision
 from khai.core.errors import CapabilityError, KhaiError, ValidationError
 from khai_deploy.ops.trt import runtime
 
@@ -31,7 +37,8 @@ class BuildOptions:
     """How to build: the builder workspace, the optimization level, the hardware compatibility, the batch range
     (``min``, ``opt``, ``max``) of a dynamic batch axis, an earlier timing cache to reuse (None: start empty),
     whether to return the cache after the build and the auxiliary streams the engine may use (0: every layer on the
-    main stream; None: TensorRT decides).
+    main stream; None: TensorRT decides), who decides the layers' precision (``mode``) and, in FP16, the precision of
+    the graph's Q/DQ nodes (``quantized``: INT8 or FP8; None: it has none).
     """
 
     workspace_mb: int
@@ -41,6 +48,8 @@ class BuildOptions:
     timing_cache: Optional[bytes] = None
     keep_timing_cache: bool = True
     max_aux_streams: Optional[int] = None
+    mode: BuildMode = BuildMode.STRONGLY_TYPED
+    quantized: Optional[Precision] = None
 
 
 @dataclass(frozen=True)
@@ -55,17 +64,32 @@ class BuiltEngine:
     cache_reused: bool
 
 
+def builds_fp16() -> bool:
+    """Whether the installed TensorRT can build in FP16 (``BuildMode.FP16``): not from version 11 on. True without a
+    TensorRT: the build itself says that it is missing.
+    """
+    try:
+        trt = optional_module("tensorrt")
+    except ImportError:
+        return True
+    return trt is None or hasattr(trt.BuilderFlag, "FP16")
+
+
 def build_engine(onnx: Path, options: BuildOptions) -> BuiltEngine:
-    """Build a strongly typed engine from the ONNX graph at ``onnx``.
+    """Build an engine from the ONNX graph at ``onnx``.
 
     ``invalid_arguments`` when TensorRT cannot parse the graph or it has a dynamic axis other than the first;
-    ``not_available`` for a hardware compatibility this TensorRT does not offer; ``op_failed`` (with TensorRT's
-    recent errors) when the build fails.
+    ``not_available`` for a hardware compatibility or a build mode this TensorRT does not offer; ``op_failed`` (with
+    TensorRT's recent errors) when the build fails.
     """
     trt, logger = runtime.tensorrt(), runtime.logger()
     logger.clear()
+    typed = options.mode == BuildMode.STRONGLY_TYPED
+    if not typed and not builds_fp16():
+        raise CapabilityError(ErrorCode.NOT_AVAILABLE.value,
+                              f"TensorRT {runtime.version()} only builds strongly typed engines")
     builder = trt.Builder(logger)
-    network = builder.create_network(1 << int(trt.NetworkDefinitionCreationFlag.STRONGLY_TYPED))
+    network = builder.create_network(1 << int(trt.NetworkDefinitionCreationFlag.STRONGLY_TYPED) if typed else 0)
     parser = trt.OnnxParser(network, logger)
     if not parser.parse_from_file(str(onnx)):
         errors = "; ".join(str(parser.get_error(index)) for index in range(parser.num_errors))
@@ -74,6 +98,10 @@ def build_engine(onnx: Path, options: BuildOptions) -> BuiltEngine:
     config.set_memory_pool_limit(trt.MemoryPoolType.WORKSPACE, options.workspace_mb * MIB)
     config.builder_optimization_level = options.optimization_level
     config.profiling_verbosity = trt.ProfilingVerbosity.DETAILED
+    if not typed:
+        config.set_flag(trt.BuilderFlag.FP16)
+        if options.quantized is not None:
+            config.set_flag(getattr(trt.BuilderFlag, Precision(options.quantized).name))
     if options.max_aux_streams is not None:
         config.max_aux_streams = options.max_aux_streams
     _hardware_compatibility(trt, config, options.hardware_compatibility)

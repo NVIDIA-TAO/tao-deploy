@@ -1,18 +1,20 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""Strongly typed TensorRT builds of tiny graphs on the GPU: FP32 (external data), FP16 (uint8 image input) and INT8
-(Q/DQ) engines compute what NumPy does; the batch range becomes the profile; the timing cache is reused when it
-matches and replaced when not; a dynamic axis besides the batch and an unparsable graph are refused typed. The
-engine is then described: its I/O, its layers by precision and engine.json. Runs in the deploy image
-(``make image-test``); skipped elsewhere."""
+"""TensorRT builds of tiny graphs on the GPU, strongly typed unless a test says FP16: FP32 (external data), FP16
+(uint8 image input) and INT8 (Q/DQ) engines compute what NumPy does; the batch range becomes the profile; the timing
+cache is reused when it matches and replaced when not; a dynamic axis besides the batch and an unparsable graph are
+refused typed. The engine is then described: its I/O, its layers by precision and engine.json. Runs in the deploy
+image (``make image-test``); skipped elsewhere."""
 import numpy as np
 import pytest
+from khai.core.cv.schema.deploy import BuildMode
 from khai.core.cv.schema.export import Graph
+from khai.core.cv.vocab import Precision
 from khai.core.errors import KhaiError
 from khai_deploy.ops.cuda.context import cuda_context
 from khai_deploy.ops.metadata import engine_io, engine_metadata
 from khai_deploy.ops.trt import runtime
-from khai_deploy.ops.trt.builder import BuildOptions, build_engine
+from khai_deploy.ops.trt.builder import BuildOptions, build_engine, builds_fp16
 from khai_deploy.ops.trt.inspect import device_memory_bytes, io_tensors, layer_counts
 
 pytestmark = pytest.mark.gpu
@@ -61,6 +63,34 @@ def test_a_qdq_graph_builds_int8_layers_close_to_its_fake_quantized_reference(gr
     wq = np.clip(np.round(expected["weights"] / weight_scale), -127, 127) * weight_scale
     y = engine_run(built.serialized, {"x": x})["y"]
     np.testing.assert_allclose(y, xq @ wq, rtol=1e-2, atol=1e-2)
+
+
+def _fp16(**options):
+    return BuildOptions(**{**OPTIONS.__dict__, "mode": BuildMode.FP16, **options})
+
+
+@pytest.mark.skipif(not builds_fp16(), reason="needs a TensorRT before 11")
+def test_an_fp16_build_of_an_fp32_graph_keeps_its_inputs_and_outputs(graphs, engine_run, expected):
+    built = _build(graphs.fp32(), _fp16())
+    with cuda_context(0):
+        assert [tensor.dtype for tensor in io_tensors(_engine(built.serialized))] == ["float32", "float32"]
+    x = np.random.default_rng(1).standard_normal((3, 16)).astype(np.float32)
+    np.testing.assert_allclose(engine_run(built.serialized, {"x": x})["y"], x @ expected["weights"], rtol=2e-2,
+                               atol=2e-2)
+
+
+@pytest.mark.skipif(not builds_fp16(), reason="needs a TensorRT before 11")
+def test_an_fp16_build_keeps_the_int8_layers_of_a_qdq_graph(graphs):
+    built = _build(graphs.int8(), _fp16(quantized=Precision.INT8))
+    with cuda_context(0):
+        assert layer_counts(_engine(built.serialized))["by_precision"].get("int8", 0) > 0
+
+
+@pytest.mark.skipif(builds_fp16(), reason="needs TensorRT 11")
+def test_an_fp16_build_is_refused_by_a_tensorrt_that_only_builds_strongly_typed(graphs):
+    with pytest.raises(KhaiError, match="only builds strongly typed") as raised:
+        _build(graphs.fp32(), _fp16())
+    assert raised.value.code == "not_available"
 
 
 def test_the_batch_range_is_the_profile_and_the_io_keeps_the_exported_batch_name(graphs):

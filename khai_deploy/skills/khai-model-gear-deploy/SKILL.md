@@ -33,17 +33,27 @@ deployment.
 
 ## `compile.tensorrt`
 
-Builds every graph of the export (or those the request's `graphs` names) strongly typed on the Job's GPU: the
-export's types decide each layer's precision, so the engine runs at the export's precision. Params (`methods.compile`):
-`workspace_mb`, `optimization_level`, `batch` (`min` / `opt` / `max` of the dynamic batch axis), `hardware_compatibility`,
-`timing_cache`, `strict_precision`, `max_aux_streams` (unset: TensorRT decides). The request's `plugins`
+Builds every graph of the export (or those the request's `graphs` names) on the Job's GPU. `build_mode` says who decides
+each layer's precision:
+
+- `fp16` (default; `trtexec --fp16`): TensorRT runs each layer in FP16 or FP32, whichever is faster, and in INT8 or FP8
+  where the export has Q/DQ nodes. It is often faster, as TensorRT is freer to choose layouts, but not always. An
+  unquantized export becomes an FP16 engine: check its outputs (`run_engine`), values over FP16's range become infinite or NaN.
+- `strongly_typed`: the export's types. Use it to keep layers in FP32 that `quantize` left there, or an FP32 engine.
+
+A deployment that asks for `fp32` is built strongly typed, and so is everything with TensorRT 11, which has no other mode
+(the log says so); `build.strongly_typed` in `engine.json` is how the engine was built. To choose, build both and
+compare them (`measure`, `run_engine`).
+
+The other params (`methods.compile`): `workspace_mb`, `optimization_level`, `batch` (`min` / `opt` / `max` of the dynamic
+batch axis), `hardware_compatibility`, `timing_cache`, `strict_precision`, `max_aux_streams` (unset: TensorRT decides). The request's `plugins`
 (`trt-plugin-library` objects) are loaded before the first build; `engine.json` lists them with the plugins each
 registers, and counts the plugin layers by type. The Job fails typed, before any build, when:
 
 | Cause | Error |
 |---|---|
 | `deployment.runtime` is not `trt` | `not_implemented` |
-| `deployment.precision` differs from the export's (with `strict_precision`; without it the build goes on at the export's) | `invalid_arguments` |
+| `deployment.precision` differs from the engine's: the export's, or `fp16` for an unquantized export with `build_mode` `fp16` (with `strict_precision`; without it the build goes on) | `invalid_arguments` |
 | `deployment.batch` is outside `batch` (dynamic batch axis), or differs from the export's batch size (static) | `invalid_arguments` |
 | A graph has a dynamic axis other than the first, or `export.json` / a listed file does not check out | `invalid_arguments` / `checksum_mismatch` |
 | A plugin library is not staged, cannot be loaded, registers no plugin, or registers a plugin TensorRT's own library, an earlier library of the set or one loaded by an earlier build already registers (TensorRT keeps the first and drops the next silently) | `invalid_arguments` |

@@ -3,7 +3,8 @@
 """``compile.tensorrt``: CompileRequest -> Compiled.
 
 Without a GPU: the request is refused typed before any build (outside a Job, an invalid request, another runtime, a
-deployment precision unlike the export's, a deployment batch the engine cannot take). On the GPU (``make
+deployment precision unlike the engine's, a deployment batch the engine cannot take), and the build mode is the
+params', or strongly typed for an FP32 deployment and a TensorRT without the FP16 mode. On the GPU (``make
 image-test``): a compile Job run the way ``khai-op run`` runs it, under ``KHAI_STACK=deploy``, builds an engine and
 an ``engine.json`` per graph of a tiny export, carries the timing cache from one graph to the next and keeps it; a
 later build reuses it; an export at another precision builds at the export's when ``strict_precision`` is off; a
@@ -12,6 +13,7 @@ counted and runs) and the auxiliary streams asked for; a plugin library whose pl
 of an earlier build registers is refused. A plugin library not staged is refused before the GPU.
 """
 import json
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -23,6 +25,7 @@ from khai.core.cv.vocab import Module
 from khai.core.errors import KhaiError
 from khai.op import registry
 from khai.op.jobs.jobs import JobArtifacts, JobContext
+from khai_deploy.ops.methods.compile import tensorrt
 
 SOURCE = "5" * 64  # conftest's: the checkpoint the test exports come from
 PARAMS = {**method_params(Module.COMPILE, "tensorrt"), "workspace_mb": 256, "batch": {"min": 1, "opt": 4, "max": 8}}
@@ -76,9 +79,34 @@ def test_an_invalid_request_and_another_runtime_are_refused(job):
 def test_a_deployment_precision_unlike_the_exports_fails_with_strict_precision(job):
     stage, context, jobs = job
     exported = stage(_fake(jobs, quantization=INT8))
-    with pytest.raises(KhaiError, match="asks for fp16 but the export is int8") as raised:
+    with pytest.raises(KhaiError, match="asks for fp16 but the engine of this export is int8") as raised:
         _method().run(_request(exported, deployment={**DEPLOYMENT, "precision": "fp16"}), context)
     assert raised.value.code == "invalid_arguments"
+
+
+@pytest.mark.parametrize("params, wanted, fp16_builds, mode", [
+    ({}, None, True, "fp16"),
+    ({}, "fp16", True, "fp16"),
+    ({}, "fp32", True, "strongly_typed"),
+    ({}, None, False, "strongly_typed"),
+    ({"build_mode": "strongly_typed"}, None, True, "strongly_typed"),
+])
+def test_the_build_is_fp16_unless_the_params_the_deployment_or_tensorrt_want_strong_types(monkeypatch, params, wanted,
+                                                                                         fp16_builds, mode):
+    monkeypatch.setattr(tensorrt, "builds_fp16", lambda: fp16_builds)
+    monkeypatch.setattr(tensorrt.runtime, "version", lambda: "11.5")
+    metadata = SimpleNamespace(quantization=None)
+    method = _method(**params)
+    assert method._mode(metadata, wanted) == mode
+    precision = "fp16" if mode == "fp16" else "fp32"
+    assert method._precision(metadata, wanted, method._mode(metadata, wanted)) == precision
+
+
+def test_an_fp16_build_warns_about_layers_the_export_keeps_in_fp32(monkeypatch, caplog):
+    monkeypatch.setattr(tensorrt, "builds_fp16", lambda: True)
+    kept = SimpleNamespace(quantization=SimpleNamespace(precision="fp16", layers=[SimpleNamespace(precision="fp32")]))
+    assert _method()._mode(kept, None) == "fp16"
+    assert "build_mode=strongly_typed" in caplog.text
 
 
 @pytest.mark.parametrize("export, batch, message", [
@@ -139,6 +167,7 @@ def test_a_compile_job_builds_an_engine_and_engine_json_per_graph(graphs, jobs, 
         assert document.engine.sha256 == entry.engine.sha256 and document.engine.path == f"{entry.graph}.engine"
         assert (document.source.graph, document.source.onnx) == (graph["name"], graph["file"]["sha256"])
         assert document.source.checkpoint == SOURCE and document.precision == "fp16"
+        assert document.build.strongly_typed is not tensorrt.builds_fp16()
         assert document.io[0].profile.to_json() == {"min": [1, *graph["inputs"][0]["shape"][1:]],
                                                     "opt": [4, *graph["inputs"][0]["shape"][1:]],
                                                     "max": [8, *graph["inputs"][0]["shape"][1:]]}

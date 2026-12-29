@@ -24,7 +24,7 @@ ops:
     # a duplicate-name check) are optional, and the step sends none of them.
     inputs: [schema_version, model, exported, deployment, graphs, timing_cache, plugins]
     outputs: [engines, checkpoint, precision, hardware, timing_cache, plugins]  # Compiled: the engine slot reads it
-    methods: [tensorrt]                      # strongly typed TensorRT build on the Job's GPU (runtime trt only)
+    methods: [tensorrt]                      # TensorRT build on the Job's GPU (runtime trt only)
   - name: run_engine
     summary: Run one compiled engine on samples of input tensors and keep every output as it came out.
     stack: deploy
