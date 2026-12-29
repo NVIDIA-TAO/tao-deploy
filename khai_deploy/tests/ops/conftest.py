@@ -265,7 +265,7 @@ def expected():
 
 # --- Jobs ----------------------------------------------------------------------------------------------------------
 SOURCE = "5" * 64  # the checkpoint the test exports come from
-FP16 = {"precision": "fp16", "method": "ptq_fp16", "tool": "modelopt", "tool_version": "0.41", "explicit": False,
+FP16 = {"precision": "fp16", "method": "ptq", "tool": "modelopt", "tool_version": "0.41", "explicit": False,
         "checkpoint": SOURCE}
 
 

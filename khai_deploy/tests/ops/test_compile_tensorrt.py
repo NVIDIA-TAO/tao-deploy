@@ -27,7 +27,7 @@ from khai.op.jobs.jobs import JobArtifacts, JobContext
 SOURCE = "5" * 64  # conftest's: the checkpoint the test exports come from
 PARAMS = {**method_params(Module.COMPILE, "tensorrt"), "workspace_mb": 256, "batch": {"min": 1, "opt": 4, "max": 8}}
 DEPLOYMENT = {"device": "a100", "runtime": "trt"}
-INT8 = {"precision": "int8", "method": "ptq_int8", "tool": "modelopt", "tool_version": "0.41", "explicit": True,
+INT8 = {"precision": "int8", "method": "ptq", "tool": "modelopt", "tool_version": "0.41", "explicit": True,
         "calibration": {"dataset": "6" * 64, "role": "calibration", "samples": 8, "algorithm": "max"},
         "checkpoint": SOURCE}
 
