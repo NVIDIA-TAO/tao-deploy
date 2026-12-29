@@ -239,8 +239,8 @@ khai-op profile_kernels --compiled engine/ --layers /classifier/layers.0/Conv_my
 - `measure` times one compile per call, at `--param batch=N` unless the deployment sets a batch. To compare two compiles,
   call it for each in turn, several times (A, B, A, B, ...), so that a drift of the clock reaches both. A guard that does
   not hold is a result (`holds: false`, exit code 0), not a failure.
-- `compile` checks the graph against its `export.json` (digest, size, tensor names). After editing an ONNX file, e.g. to
-  put a plugin's node in it, update its `export.json` too.
+- `compile` checks the graph against its `export.json` (digest, size, tensor names). Change a graph
+  (e.g. to put a plugin's node in) with `khai-op edit_graph` of the PyTorch image, which writes both.
 - A `/` or another character a file name cannot hold becomes `_` in `<output>.npy`; `outputs.json` has the tensor's name.
 - Logs and the reason of a failure go to stderr; the exit code is the Job's: 2 for `invalid_arguments`, 3 for
   `not_implemented`, 20 for any other failure.
