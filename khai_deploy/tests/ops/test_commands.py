@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""``khai-op compile``, ``run_engine`` and ``measure``, and what the commands share (``build_plugin``'s own are in
-``test_build_plugin``).
+"""``khai-op compile``, ``run_engine``, ``measure`` and ``profile_engine``, and what the commands share
+(``build_plugin``'s own are in ``test_build_plugin``).
 
 Without a GPU, against a stand-in method: the request a command makes of each kind of input it takes, the params it
 runs with, the files it writes. On the GPU (``make image-test``), as processes of their own: ``build_plugin``,
-``compile``, ``run_engine`` and ``measure`` one after another, each on what an earlier one wrote, first as written and
-then as a workflow engine hands it on (every file by digest, under a ``file://`` URI).
+``compile``, ``run_engine``, ``measure`` and ``profile_engine`` one after another, each on what an earlier one wrote,
+as written and as a workflow engine hands it on (every file by digest, under a ``file://`` URI).
 """
 import argparse
 import hashlib
@@ -27,15 +27,18 @@ from khai.core.cv.schema.components import (
     DeploymentCheck,
     EngineMeasureRequest,
     EngineOutputs,
+    EngineProfile,
+    EngineProfileRequest,
     EngineRunRequest,
 )
-from khai.core.cv.schema.deploy import parse_engine_metadata, parse_engine_outputs
+from khai.core.cv.schema.deploy import parse_engine_metadata, parse_engine_outputs, parse_engine_profile
 from khai.core.cv.vocab import Module
 from khai.core.errors import KhaiError
 from khai.op import plugins
 from khai_deploy.ops.commands import base
 from khai_deploy.ops.commands.compile import compile_engines
 from khai_deploy.ops.commands.measure import measure
+from khai_deploy.ops.commands.profile_engine import profile_engine
 from khai_deploy.ops.commands.run_engine import _file_names, run_engine
 
 A100 = {"gpu": "NVIDIA A100 80GB PCIe", "compute_capability": "8.0", "memory_mb": 81920, "driver": "615.71.09",
@@ -324,6 +327,39 @@ def test_measure_says_what_is_wrong(asked, tmp_path, capsys, monkeypatch, argume
     assert not (tmp_path / "out").exists()
 
 
+def test_profile_engine_takes_what_compile_wrote_and_writes_the_profile_and_the_trace(asked, tmp_path, capsys):
+    out, profiled = tmp_path / "compile", tmp_path / "profile"
+    asked(_compiled)
+    compile_engines(["--exported", str(_export(tmp_path / "export")), "--output", str(out)])
+    layer = {"name": "conv", "ms": 1.5, "share": 1.0, "launches": 1.0}
+
+    def answer(artifacts):
+        return {"schema_version": 1, "graph": "ffs", "slowest_layers": [layer],
+                "totals": {"batch": 1, "runs": 5, "gpu_ms": 1.5, "span_ms": 1.6, "launches": 1.0,
+                           "unattributed_ms": 0.0},
+                "profile": _put(artifacts, b'{"layers": []}', "model-engine-profile"),
+                "trace": _put(artifacts, b"report", "profiler-trace"), "checkpoint": CHECKPOINT, "hardware": A100,
+                "gpu_state": {}, "provenance": {}}
+
+    seen, stages = asked(answer), [{"stage": "feature", "nodes": ["/feature/*"]}]
+    capsys.readouterr()
+    profile_engine(["--compiled", str(out), "--graph", "ffs", "--stages", str(_write(tmp_path / "stages.json", stages)),
+                    "--param", "profiled_runs=5", "--output", str(profiled)])
+    asked_for = EngineProfileRequest.check(seen["request"])
+    assert (asked_for["graph"], asked_for["stages"], asked_for["model"]) == ("ffs", stages, "ffs")
+    assert seen["params"]["profiled_runs"] == 5 and _sha(b"library") in seen["files"]
+    result = json.loads((profiled / "profile_engine.json").read_text())
+    assert result == json.loads(capsys.readouterr().out)
+    assert result["profile"]["path"] == "profile.json" and result["trace"]["path"] == "trace.nsys-rep"
+    EngineProfile.check(_handed(result, profiled))
+    assert (profiled / "trace.nsys-rep").read_bytes() == b"report"
+
+    with pytest.raises(SystemExit) as raised:
+        profile_engine(["--compiled", str(out), "--stages", str(_write(tmp_path / "wrong.json", {})),
+                        "--output", str(profiled)])
+    assert raised.value.code == Exit.USAGE and "not a JSON list" in capsys.readouterr().err.splitlines()[-1]
+
+
 def test_output_tensors_never_share_a_file():
     assert _file_names(["disparity", "a/b"]) == ["disparity.npy", "a_b.npy"]
     assert _file_names(["a/b", "a_b"]) == ["0_a_b.npy", "1_a_b.npy"]
@@ -366,7 +402,7 @@ def _khai_op(*arguments, code=Exit.SUCCEEDED):
 
 
 @pytest.mark.gpu
-def test_the_commands_build_a_plugin_compile_with_it_then_run_and_time_the_engine(graphs, jobs, tmp_path):
+def test_the_commands_build_a_plugin_compile_with_it_then_run_time_and_profile_the_engine(graphs, jobs, tmp_path):
     source = Path(__file__).parent / "data" / "khai_scale_plugin.cu"
     export = jobs.plugin_export(graphs)
     for name, content in export.files.items():
@@ -406,6 +442,15 @@ def test_the_commands_build_a_plugin_compile_with_it_then_run_and_time_the_engin
         assert check == json.loads((tmp_path / "check" / "measure.json").read_text()) and check["holds"] is holds
         assert (check["target"]["runs"], check["target"]["batch"]) == (10, 3)
         assert set(check["measured"]["graphs"]) == {"scale"} and check["measured"]["latency_ms"] > 0
+
+    stages = _write(tmp_path / "stages.json", [{"stage": "all", "nodes": ["*"]}])
+    result = _khai_op("profile_engine", "--compiled", handed, "--stages", stages, "--param", "profiled_runs=5",
+                      "--param", "batch=3", "--output", tmp_path / "profile")
+    EngineProfile.check(_handed(result, tmp_path / "profile"))
+    profile = parse_engine_profile(json.loads((tmp_path / "profile" / "profile.json").read_text()))
+    assert profile.engine == metadata.engine.sha256 and profile.totals.batch == 3
+    assert [layer.stage for layer in profile.layers if layer.plugin == "KhaiScale"] == ["all"]
+    assert (tmp_path / "profile" / "trace.nsys-rep").stat().st_size > 0
 
     without = _write(out / "without.json", {**compiled, "plugins": []})
     reason = _khai_op("run_engine", "--compiled", without, "--samples", tmp_path / "samples", "--output", run,

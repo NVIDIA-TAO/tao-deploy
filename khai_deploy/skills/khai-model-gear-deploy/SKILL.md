@@ -144,16 +144,51 @@ with it and compare the outputs (`run_engine`). It fails typed when:
 | nvcc does not finish within `timeout_s` | `op_failed` |
 | No GPU, pycuda, TensorRT, its headers or nvcc in the container | `not_available` |
 
+## `profile_engine.nsys`
+
+Finds where one compiled engine's GPU time goes (`EngineProfileRequest`: the engine of `graph`, or the only one of
+`compiled`), as the `student.profile-engine` component, and answers an `EngineProfile`. (The operation `profile` is
+another one: a dataset's.) The engine runs in a process of its own under Nsight Systems, on inputs of its shapes and
+types: `warmup_runs`, then `profiled_runs` that are averaged, at `params.batch`. TensorRT marks each layer in the trace,
+so every kernel is counted under the layer that launched it.
+
+- `totals`: `gpu_ms` (every kernel and copy of a run added), `span_ms` (from the first one's start to the last one's
+  end), `launches`, and `unattributed_ms` (the part of `gpu_ms` outside every layer, normally 0).
+- `slowest_layers`: the `params.top_layers` slowest, each with its `ms`, `share` of `gpu_ms`, TensorRT's `tactic` or the
+  `plugin` type. `profile` (`khai.engine-profile.v1`) has every layer, with the ONNX nodes fused into it and its kernels.
+- `stages`: the time per part of the model, when the request names them: a list of `{"stage", "nodes"}`, where a node is
+  an ONNX node's name or a pattern with `*`, e.g. `{"stage": "feature", "nodes": ["/feature/*"]}`. A node belongs to the
+  stage that names it, else to the first with a pattern it fits; a layer, to the stage of most of its nodes. `unassigned`
+  has what no stage takes: layers TensorRT added to move or convert a tensor, and nodes you did not name. When its share
+  is large, look at the `nodes` of its layers in `profile` and name them. A graph with nodes that have no module in their
+  name (`/GridSample_13`) needs those named one by one, from the order of the nodes in the ONNX file.
+- `trace`: nsys's own report, to open in Nsight Systems.
+
+Use it to say which layers to work on, not how long a run takes: the trace slows the launches, and the engine is launched
+kernel by kernel. `measure` gives the latency. A stage's `ms` compares between two engines profiled the same way, but a
+small difference needs several alternating calls, as in `measure`. TensorRT's own per-layer profile
+(`trtexec --dumpProfile`) gives wrong times to the layers of an engine with plugin layers; this one does not use it.
+Hardware counters (`ncu`: cache misses, occupancy) are not built: they need privileges a container does not have.
+It fails typed when:
+
+| Cause | Error |
+|---|---|
+| `graph` is missing while `compiled` has several engines or names none, a stage is given twice or named `unassigned`, or a node is in two stages | `invalid_arguments` |
+| The engine, its `engine.json` or a plugin library is not staged or does not match, was built for another GPU or TensorRT, or the batch is not one it takes: as `run_engine` | `invalid_arguments` / `checksum_mismatch` |
+| nsys fails, does not finish within `timeout_s`, or its trace lacks some of the runs | `op_failed` |
+| No nsys, GPU, pycuda or TensorRT in the container | `not_available` |
+
 ## Jobs and commands
 
-Every op runs as a Job (`khai-op run --job job.json ...`). `build_plugin`, `compile`, `run_engine` and `measure` are also
-commands, for a workflow step or a shell that has no Job; each runs the same method, and takes what an earlier one wrote:
+Every op runs as a Job (`khai-op run --job job.json ...`). `build_plugin`, `compile`, `run_engine`, `measure` and
+`profile_engine` are also commands, for a workflow step or a shell that has no Job; each runs the same method, and takes what an earlier one wrote:
 
 ```bash
 khai-op build_plugin --sources plugin/ --define FFS_UP_EXPLICIT=1 --output plugin_out/
 khai-op compile --exported export/ --plugins plugin_out/libplugins.so --param optimization_level=5 --output engine/
 khai-op run_engine --compiled engine/ --samples samples/ --output run/
 khai-op measure --compiled engine/ --param timed_runs=200 --output measure/
+khai-op profile_engine --compiled engine/ --stages stages.json --output profile/
 ```
 
 | Command | Takes | Writes into `--output` |
@@ -162,6 +197,7 @@ khai-op measure --compiled engine/ --param timed_runs=200 --output measure/
 | `compile` | `--exported` (an export's folder, its `export.json`, or the export step's result), `--plugins`, `--graphs`, `--timing-cache`, `--deployment` (a JSON file; default: this machine's GPU) | `<graph>.engine`, `<graph>.engine.json`, `timing_cache.bin`, `plugins/`, `compile.json` |
 | `run_engine` | `--compiled` (`compile`'s folder or `compile.json`), `--samples` (a folder of `<sample>/<input>.npy`, or a JSON list of `{id, inputs}`), `--graph` | `outputs/<sample>/<output>.npy`, `outputs.json` (the manifest), `run_engine.json` |
 | `measure` | `--compiled` (as `run_engine`), `--graphs`, `--guards` (a JSON list of `{task, metric, max or min}`; only those of task `system` are judged), `--deployment` | `measure.json` |
+| `profile_engine` | `--compiled` (as `run_engine`), `--graph`, `--stages` (a JSON list of `{stage, nodes}`) | `profile.json` (every layer), `trace.nsys-rep`, `profile_engine.json` |
 
 - `--request FILE` takes the op's whole request instead, the one a Job carries; the other options go over it.
 - The last JSON file of each row is the op's result, also printed on stdout. It names the files beside it as

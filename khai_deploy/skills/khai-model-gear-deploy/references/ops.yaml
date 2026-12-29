@@ -1,6 +1,6 @@
 # The ops this gear package starts as Jobs. tests/gear/test_ops_yaml.py checks it against the builders and
-# against `khai-op describe`. measure_students is not built and starts nothing; no step starts run_engine or
-# build_plugin: a workflow the agent composes does.
+# against `khai-op describe`. measure_students is not built and starts nothing; no step starts run_engine,
+# build_plugin or profile_engine: a workflow the agent composes does.
 ops:
   - name: measure
     summary: Measure a checkpoint or students where they run, on samples of a dataset role.
@@ -44,3 +44,13 @@ ops:
     inputs: [schema_version, sources, defines]
     outputs: [library, plugins, log, hardware]  # PluginBuild: library is what compile's plugins takes
     methods: [nvcc]                          # for the Job's GPU, against the container's own TensorRT
+  - name: profile_engine
+    summary: Find where one compiled engine's GPU time goes, per layer and per stage of the model.
+    stack: deploy
+    started_by: []                           # also a command: khai-op profile_engine --compiled ... --output ...
+    components: [student.profile-engine]
+    # EngineProfileRequest: the compile result, the graph (needed when the compile has several engines) and the
+    # stages, each a name and its ONNX nodes (names, or patterns with *); without stages, the layers only.
+    inputs: [schema_version, model, compiled, graph, stages]
+    outputs: [graph, totals, stages, slowest_layers, profile, trace, checkpoint, hardware, gpu_state]  # EngineProfile
+    methods: [nsys]                          # the kernels of a traced run, each under the layer that launched it

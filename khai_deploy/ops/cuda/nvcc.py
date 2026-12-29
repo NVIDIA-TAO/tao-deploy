@@ -8,10 +8,8 @@ undefined: a missing function is a link error that names it, not a load failure 
 log report each kernel's registers and spills.
 """
 import logging
-import os
 import re
 import shutil
-import signal
 import subprocess
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -19,6 +17,7 @@ from typing import Any, Optional
 
 from khai.core.cv.vocab import ErrorCode
 from khai.core.errors import CapabilityError, KhaiError, ValidationError
+from khai_deploy.ops.process import run_bounded
 
 LOG = logging.getLogger(__name__)
 HIDDEN_VIRTUAL = "997"  # "function ... is hidden by ...": true of every TensorRT plugin class, and harmless
@@ -61,7 +60,7 @@ def shared_library(units: Sequence[str], output: Path, *, folder: Path, include:
         "-I.", *(f"-I{path}" for path in include), *(f"-D{name}={value}" for name, value in (defines or {}).items()),
         *units, *(f"-l{name}" for name in libraries), "-o", str(output),
     ]
-    code, written = _run(command, folder, output.parent, params["timeout_s"])
+    code, written = run_bounded(command, folder, output.parent, params["timeout_s"])
     log = f"$ {' '.join(command)}\n{written}"
     if code is None:
         LOG.error("%s", log)
@@ -72,25 +71,6 @@ def shared_library(units: Sequence[str], output: Path, *, folder: Path, include:
                               f"the sources do not build (nvcc exit code {code}):\n{_errors(written)}")
     LOG.info("%s", log)
     return log
-
-
-def _run(command: Sequence[str], folder: Path, scratch: Path, timeout_s: int) -> tuple[Optional[int], str]:
-    """The exit code (``None``: stopped after ``timeout_s``) and the output of ``command``, run in ``folder``
-    with its temporary files in ``scratch``. nvcc runs the compilers as its own children, so its whole process group is
-    stopped.
-    """
-    with subprocess.Popen(command, cwd=folder, env={**os.environ, "TMPDIR": str(scratch)},
-                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                          errors="replace", start_new_session=True) as process:
-        try:
-            written, _ = process.communicate(timeout=timeout_s)
-        except BaseException as error:  # also an interrupt: no compiler outlives the op
-            os.killpg(process.pid, signal.SIGKILL)
-            written, _ = process.communicate()
-            if not isinstance(error, subprocess.TimeoutExpired):
-                raise
-            return None, written
-    return process.returncode, written
 
 
 def _errors(written: str) -> str:

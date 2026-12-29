@@ -60,16 +60,23 @@ def io_tensors(engine: Any) -> list[EngineTensorInfo]:
     return tensors
 
 
+def layers(engine: Any) -> list[Any]:
+    """TensorRT's description of each of the engine's layers, in its order: an object, or only the layer's name when the
+    engine was not built with detailed profiling verbosity.
+    """
+    trt = runtime.tensorrt()
+    text = engine.create_engine_inspector().get_engine_information(trt.LayerInformationFormat.JSON)
+    return json.loads(text).get("Layers", [])
+
+
 def layer_counts(engine: Any) -> dict[str, Any]:
     """``{"total": n, "by_precision": {key: n}}`` over the engine's layers, by their first output's precision
     (``other`` for a layer without one or with a precision not named in ``LAYER_PRECISIONS``), and, when the engine
     has plugin layers, ``"plugins": {plugin type: n}`` (a layer's ``PluginType``).
     """
-    trt = runtime.tensorrt()
-    information = json.loads(engine.create_engine_inspector().get_engine_information(trt.LayerInformationFormat.JSON))
     counts: dict[str, int] = {}
     plugins: dict[str, int] = {}
-    for layer in information.get("Layers", []):
+    for layer in layers(engine):
         key = _precision(layer)
         counts[key] = counts.get(key, 0) + 1
         plugin = layer.get("PluginType") if isinstance(layer, dict) else None
