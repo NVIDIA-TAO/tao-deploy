@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""The deploy stack's plug-in: the compile, measure, run_engine, build_plugin and profile_engine methods, and
-the commands ``khai-op`` offers for them."""
+"""The deploy stack's plug-in: the compile, measure, run_engine, build_plugin, profile_engine and
+profile_kernels methods, and the commands ``khai-op`` offers for them."""
 
 from collections.abc import Mapping
 from pathlib import Path
@@ -21,6 +21,7 @@ PACK_BACKED = {
     ComponentId.ENGINE_RUNNER: (ComponentKind.ENGINE_RUNNER, Module.RUN_ENGINE),
     ComponentId.PLUGIN_BUILDER: (ComponentKind.PLUGIN_BUILDER, Module.BUILD_PLUGIN),
     ComponentId.ENGINE_PROFILER: (ComponentKind.ENGINE_PROFILER, Module.PROFILE_ENGINE),
+    ComponentId.KERNEL_PROFILER: (ComponentKind.KERNEL_PROFILER, Module.PROFILE_KERNELS),
 }
 
 
@@ -40,7 +41,7 @@ def _register(tables: Registries) -> None:
 PLUGIN = StackPlugin(
     name="deploy",
     operations=frozenset({Operation.COMPILE, Operation.MEASURE, Operation.RUN_ENGINE, Operation.BUILD_PLUGIN,
-                          Operation.PROFILE_ENGINE}),
+                          Operation.PROFILE_ENGINE, Operation.PROFILE_KERNELS}),
     packs_root=None,
     register=_register,
     shared_sources=(),

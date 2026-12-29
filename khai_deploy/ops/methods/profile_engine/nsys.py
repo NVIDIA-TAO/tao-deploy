@@ -14,10 +14,8 @@ TensorRT added to move or convert a tensor, or nodes no stage takes) is ``unassi
 The numbers divide a run's GPU time; they are not its latency. The trace slows the launches, and an engine launched
 kernel by kernel has gaps a CUDA graph has not: ``measure`` says how long a run takes.
 """
-import json
 import logging
 import re
-import sys
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from typing import Any, Optional
@@ -29,17 +27,12 @@ from khai.core.errors import KhaiError, ValidationError
 from khai.op.documents import SCHEMA_VERSION
 from khai.op.registry import register
 from khai_deploy.ops import nsys
-from khai_deploy.ops.compiled import StagedEngine, needed_plugins, plugin_libraries, staged_engine
-from khai_deploy.ops.cuda.context import cuda_context
-from khai_deploy.ops.hardware import check_runs_here, hardware_profile
 from khai_deploy.ops.metadata import producer
 from khai_deploy.ops.methods.profile_engine.base import ProfileEngineMethod
+from khai_deploy.ops.profiled_engine import profiled_engine
 from khai_deploy.ops.trt import runtime
-from khai_deploy.ops.trt.plugins import PluginLibrary
 
 LOG = logging.getLogger(__name__)
-DEVICE = 0  # the Job's GPU: the first the container sees
-RUNS_MODULE = "khai_deploy.ops.trt.traced_runs"
 ONNX_NODE = re.compile(r"\[ONNX Layer: ([^\x1e\x1f]*)\]")  # in a layer's Metadata, one per fused node
 MS_DIGITS, SHARE_DIGITS, LAUNCH_DIGITS = 6, 5, 3
 SUSPICIOUS_SHARE = 0.05  # GPU time outside every layer that is worth a warning
@@ -67,21 +60,14 @@ class Nsys(ProfileEngineMethod):
             parsed = EngineProfileRequest.parse(request, "engine profile request")
         except ValueError as error:
             raise ValidationError(ErrorCode.INVALID_ARGUMENTS.value, str(error)) from None
-        compiled = parsed.compiled
-        entry = next(entry for entry in compiled.engines if parsed.graph in (None, entry.graph))
-        engine = staged_engine(entry, context.artifacts)
-        references = [reference.to_json() for reference in compiled.plugins]
-        needed_plugins([engine], references)
-        libraries = plugin_libraries(references, context.artifacts)
         nsys.nsys()
-        with cuda_context(DEVICE) as device:
-            here = hardware_profile(device)
-        check_runs_here(engine.metadata.hardware.to_json(), engine.metadata.build.hardware_compatibility, here,
-                        engine.graph)
-        report, answer = self._trace(engine, context.artifacts.path(entry.engine.to_json()), libraries,
-                                     context.workspace)
-        described = [layer if isinstance(layer, dict) else {"Name": str(layer)} for layer in answer["layers"]]
-        runs = nsys.read_runs(nsys.database(report, self.params["timeout_s"]), [layer["Name"] for layer in described],
+        ready = profiled_engine(parsed.compiled, parsed.graph, context.artifacts)
+        engine, here, timeout_s = ready.engine, ready.hardware, self.params["timeout_s"]
+        report, answer = ready.run(lambda command, folder: nsys.trace(command, folder, timeout_s),
+                                   context.workspace / "trace", self.params["batch"], self.params["warmup_runs"],
+                                   self.params["profiled_runs"])
+        described = answer["layers"]
+        runs = nsys.read_runs(nsys.database(report, timeout_s), [layer["Name"] for layer in described],
                               self.params["warmup_runs"] + self.params["profiled_runs"], self.params["profiled_runs"])
         profile = {
             "schema": ENGINE_PROFILE_SCHEMA,
@@ -108,34 +94,15 @@ class Nsys(ProfileEngineMethod):
             "slowest_layers": slowest,
             "profile": context.artifacts.put_json(profile, ArtifactSchema.ENGINE_PROFILE),
             "trace": context.artifacts.put_file(report, ArtifactSchema.PROFILER_TRACE),
-            "checkpoint": compiled.checkpoint.to_json(),
+            "checkpoint": parsed.compiled.checkpoint.to_json(),
             "hardware": here,
             "gpu_state": answer["gpu_state"],
             "provenance": {"method": f"profile_engine.{self.name}", "tensorrt": runtime.version(),
                            "nsys": nsys.version(), "engine": engine.metadata.engine.sha256,
-                           "plugins": [reference["sha256"] for reference in references],
+                           "plugins": [library.sha256 for library in ready.libraries],
                            "params": dict(self.params)},
         }
         return dict(EngineProfile.check(result, "engine profile result"))
-
-    def _trace(self, engine: StagedEngine, path: Any, libraries: Sequence[PluginLibrary],
-               workspace: Any) -> tuple[Any, dict[str, Any]]:
-        """Run the engine under nsys: nsys's report and what the runs' process answered; its typed error is raised."""
-        folder = workspace / "trace"
-        folder.mkdir()
-        job, answer = folder / "job.json", folder / "answer.json"
-        job.write_text(json.dumps({
-            "device": DEVICE, "graph": engine.graph, "engine": str(path), "answer": str(answer),
-            "plugins": [{"sha256": library.sha256, "path": str(library.path)} for library in libraries],
-            **{name: self.params[name] for name in ("batch", "warmup_runs", "profiled_runs")}}))
-        report, written = nsys.trace([sys.executable, "-m", RUNS_MODULE, str(job)], folder, self.params["timeout_s"])
-        if not answer.is_file():
-            raise KhaiError(ErrorCode.OP_FAILED.value,
-                            f"the profiled runs of graph {engine.graph} did not finish: {nsys.last_lines(written)}")
-        given = json.loads(answer.read_text())
-        if "error" in given:
-            raise KhaiError(given["error"]["code"], given["error"]["message"])
-        return report, given
 
 
 class Stages:

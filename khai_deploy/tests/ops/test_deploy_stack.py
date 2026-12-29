@@ -29,12 +29,14 @@ def test_describe_under_khAI_stack_deploy_lists_just_its_operations_and_no_model
     with mock.patch.dict(os.environ, {plugins.KHAI_STACK_ENV: "deploy"}):
         plugins.reset()
         document = container.describe()
-    assert set(document["operations"]) == {"compile", "measure", "run_engine", "build_plugin", "profile_engine"}
+    assert set(document["operations"]) == {"compile", "measure", "run_engine", "build_plugin", "profile_engine",
+                                           "profile_kernels"}
     assert document["capabilities"]["stacks"] == {"deploy": {"compile": ["tensorrt"],
                                                              "measure": ["trt_accuracy", "trt_latency"],
                                                              "run_engine": ["tensorrt"],
                                                              "build_plugin": ["nvcc"],
-                                                             "profile_engine": ["nsys"]}}
+                                                             "profile_engine": ["nsys"],
+                                                             "profile_kernels": ["ncu"]}}
     assert document["capabilities"]["models"] == []
 
 

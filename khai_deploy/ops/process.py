@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Optional
 
+QUOTED_LINES = 20
 MARK = "KHAI_BOUNDED_RUN"  # in the environment of a program and so of everything it starts
 
 
@@ -31,6 +32,11 @@ def run_bounded(command: Sequence[str], folder: Path, scratch: Path, timeout_s: 
                 raise
             return None, written
     return process.returncode, written
+
+
+def last_lines(written: str) -> str:
+    """The last ``QUOTED_LINES`` lines a program wrote, for a failure."""
+    return "\n".join([line for line in written.splitlines() if line.strip()][-QUOTED_LINES:]) or "it wrote nothing"
 
 
 def _stop(mark: str) -> None:

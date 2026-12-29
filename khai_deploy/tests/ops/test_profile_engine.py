@@ -47,7 +47,8 @@ class Trace:
             "CREATE TABLE CUPTI_ACTIVITY_KIND_RUNTIME (start INTEGER, end INTEGER, globalTid INTEGER,"
             " correlationId INTEGER);"
             "CREATE TABLE CUPTI_ACTIVITY_KIND_KERNEL (start INTEGER, end INTEGER, globalPid INTEGER,"
-            " correlationId INTEGER, shortName INTEGER);")
+            " correlationId INTEGER, shortName INTEGER, gridX INTEGER, gridY INTEGER, gridZ INTEGER, blockX INTEGER,"
+            " blockY INTEGER, blockZ INTEGER);")
 
     def text(self, value):
         if value not in self.texts:
@@ -71,7 +72,7 @@ class Trace:
             self.connection.execute("INSERT INTO CUPTI_ACTIVITY_KIND_MEMCPY VALUES (?, ?, ?, ?)",
                                     (start, end, PROCESS, self.correlation))
         else:
-            self.connection.execute("INSERT INTO CUPTI_ACTIVITY_KIND_KERNEL VALUES (?, ?, ?, ?, ?)",
+            self.connection.execute("INSERT INTO CUPTI_ACTIVITY_KIND_KERNEL VALUES (?, ?, ?, ?, ?, 4, 2, 1, 64, 1, 1)",
                                     (start, end, PROCESS, self.correlation, self.text(name)))
 
     def close(self):

@@ -1,6 +1,6 @@
 # The ops this gear package starts as Jobs. tests/gear/test_ops_yaml.py checks it against the builders and
 # against `khai-op describe`. measure_students is not built and starts nothing; no step starts run_engine,
-# build_plugin or profile_engine: a workflow the agent composes does.
+# build_plugin, profile_engine or profile_kernels: a workflow the agent composes does.
 ops:
   - name: measure
     summary: Measure a checkpoint or students where they run, on samples of a dataset role.
@@ -54,3 +54,13 @@ ops:
     inputs: [schema_version, model, compiled, graph, stages]
     outputs: [graph, totals, stages, slowest_layers, profile, trace, checkpoint, hardware, gpu_state]  # EngineProfile
     methods: [nsys]                          # the kernels of a traced run, each under the layer that launched it
+  - name: profile_kernels
+    summary: Read the hardware counters of the kernels of chosen engine layers, and say what limits each.
+    stack: deploy
+    started_by: []                           # also a command: khai-op profile_kernels --compiled ... --layers ...
+    components: [student.profile-kernels]
+    # KernelProfileRequest: the compile result, the graph (needed when the compile has several engines) and the
+    # layers, by the names profile_engine gives.
+    inputs: [schema_version, model, compiled, graph, layers]
+    outputs: [graph, batch, layers, trace, checkpoint, hardware, gpu_state]  # KernelProfile
+    methods: [ncu]                           # needs the driver's permission to read performance counters

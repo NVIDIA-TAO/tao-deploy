@@ -15,12 +15,14 @@ operation runtime in `khai.op`.
 
 | path | what |
 |---|---|
-| `ops/` | the `khai.stacks` "deploy" plug-in: the compile, measure, run_engine, build_plugin and profile_engine methods, runs in the deploy container |
-| `ops/commands/` | the ops `khai-op` also offers as commands (`build_plugin`, `compile`, `run_engine`, `measure`, `profile_engine`): the Job's method, for a caller without a Job; `base.py` is what they share |
+| `ops/` | the `khai.stacks` "deploy" plug-in: the compile, measure, run_engine, build_plugin, profile_engine and profile_kernels methods, runs in the deploy container |
+| `ops/commands/` | the ops `khai-op` also offers as commands (`build_plugin`, `compile`, `run_engine`, `measure`, `profile_engine`, `profile_kernels`): the Job's method, for a caller without a Job; `base.py` is what they share |
 | `ops/cuda/` | the CUDA layer through pycuda: `context.py` (the device's primary context, pushed and popped); `graph.py` (work captured as a CUDA graph, through the driver library); `nvcc.py` (source files into a shared library) |
 | `ops/trt/` | the TensorRT layer: `runtime.py` (TensorRT loaded lazily, the process's logger into the Job's log) |
 | `ops/nsys.py` | Nsight Systems: a program traced, and the GPU time of each engine layer read from the trace |
-| `ops/process.py` | a program run to a time limit, stopped with everything it started (nvcc, nsys) |
+| `ops/ncu.py` | Nsight Compute: a program's kernels measured, and the counters of each launch read from the report |
+| `ops/profiled_engine.py` | one engine run under a profiler, in a process of its own: what both profiling ops share |
+| `ops/process.py` | a program run to a time limit, stopped with everything it started (nvcc, nsys, ncu) |
 | `ops/gpu_state.py` | the clocks and power mode a measurement is taken at (a Jetson's sysfs, else NVML) |
 | `skills/khai-model-gear-deploy/` | the gear's SKILL.md and `references/ops.yaml`, shipped as package data |
 | `tests/` | `ops/` suites, `gear/test_ops_yaml.py` (ops.yaml against khai's step cards) and the cross-gear import check |

@@ -168,8 +168,7 @@ Use it to say which layers to work on, not how long a run takes: the trace slows
 kernel by kernel. `measure` gives the latency. A stage's `ms` compares between two engines profiled the same way, but a
 small difference needs several alternating calls, as in `measure`. TensorRT's own per-layer profile
 (`trtexec --dumpProfile`) gives wrong times to the layers of an engine with plugin layers; this one does not use it.
-Hardware counters (`ncu`: cache misses, occupancy) are not built: they need privileges a container does not have.
-It fails typed when:
+To see what limits a slow layer, give its name to `profile_kernels`. It fails typed when:
 
 | Cause | Error |
 |---|---|
@@ -178,10 +177,40 @@ It fails typed when:
 | nsys fails, does not finish within `timeout_s`, or its trace lacks some of the runs | `op_failed` |
 | No nsys, GPU, pycuda or TensorRT in the container | `not_available` |
 
+## `profile_kernels.ncu`
+
+Reads the hardware counters of the kernels of chosen layers (`KernelProfileRequest`: the engine, and `layers` by the names
+`profile_engine` gives), as the `student.profile-kernels` component, and answers a `KernelProfile`. Run it after
+`profile_engine`, on the few layers worth work: Nsight Compute runs each kernel several times over.
+
+- `layers`: for each requested layer its kernels, each with `counters` by ncu section and metric (`"Memory Throughput
+  [%]"`; durations are in ns) and `bound`, from the section `SpeedOfLight`: `compute` or `memory` when that throughput is at least
+  `params.busy_percent` of the GPU's peak, `both` when both are, `latency` when neither is above `params.idle_percent` (it
+  waits for memory, or runs too few threads), else `unclear`. It is a hint: read the counters.
+- `params.sections`: ncu's sections (`ncu --list-sections`), e.g. `WarpStateStats` for what the threads wait for,
+  `MemoryWorkloadAnalysis`, `LaunchStats` for registers. More sections take more passes. `Occupancy` says how many threads
+  run.
+- `trace`: ncu's own report, to open in Nsight Compute.
+
+A layer is found by the number of its launch, as layers share kernel names: every launch of those names is measured, and
+the op checks that they are the launches of the trace. The durations are of kernels run alone: not the engine's.
+
+The driver lets only administrators read counters unless it is told otherwise. A Jetson Thor allows it as it comes, in a
+container without more privileges; a server often does not (`RmProfilingAdminOnly: 1` in `/proc/driver/nvidia/params`), and
+its administrator can allow it with the nvidia module's option `NVreg_RestrictProfilingToAdminUsers=0`. It fails typed
+when:
+
+| Cause | Error |
+|---|---|
+| The engine has no such layer, a layer is given twice, or none of them launches a kernel | `invalid_arguments` |
+| The engine, a plugin library or the batch does not fit: as `profile_engine` | `invalid_arguments` / `checksum_mismatch` |
+| A profiler fails (a section ncu does not have) or does not finish within `timeout_s`, or the two runs launched other kernels | `op_failed` |
+| This account may not read the counters, or no ncu, nsys, GPU, pycuda or TensorRT in the container | `not_available` |
+
 ## Jobs and commands
 
-Every op runs as a Job (`khai-op run --job job.json ...`). `build_plugin`, `compile`, `run_engine`, `measure` and
-`profile_engine` are also commands, for a workflow step or a shell that has no Job; each runs the same method, and takes what an earlier one wrote:
+Every op runs as a Job (`khai-op run --job job.json ...`). `build_plugin`, `compile`, `run_engine`, `measure`,
+`profile_engine` and `profile_kernels` are also commands, for a workflow step or a shell that has no Job; each runs the same method, and takes what an earlier one wrote:
 
 ```bash
 khai-op build_plugin --sources plugin/ --define FFS_UP_EXPLICIT=1 --output plugin_out/
@@ -189,6 +218,7 @@ khai-op compile --exported export/ --plugins plugin_out/libplugins.so --param op
 khai-op run_engine --compiled engine/ --samples samples/ --output run/
 khai-op measure --compiled engine/ --param timed_runs=200 --output measure/
 khai-op profile_engine --compiled engine/ --stages stages.json --output profile/
+khai-op profile_kernels --compiled engine/ --layers /classifier/layers.0/Conv_myl4_6 --output kernels/
 ```
 
 | Command | Takes | Writes into `--output` |
@@ -198,6 +228,7 @@ khai-op profile_engine --compiled engine/ --stages stages.json --output profile/
 | `run_engine` | `--compiled` (`compile`'s folder or `compile.json`), `--samples` (a folder of `<sample>/<input>.npy`, or a JSON list of `{id, inputs}`), `--graph` | `outputs/<sample>/<output>.npy`, `outputs.json` (the manifest), `run_engine.json` |
 | `measure` | `--compiled` (as `run_engine`), `--graphs`, `--guards` (a JSON list of `{task, metric, max or min}`; only those of task `system` are judged), `--deployment` | `measure.json` |
 | `profile_engine` | `--compiled` (as `run_engine`), `--graph`, `--stages` (a JSON list of `{stage, nodes}`) | `profile.json` (every layer), `trace.nsys-rep`, `profile_engine.json` |
+| `profile_kernels` | `--compiled` (as `run_engine`), `--graph`, `--layers` (names from `profile_engine`) | `counters.ncu-rep`, `profile_kernels.json` |
 
 - `--request FILE` takes the op's whole request instead, the one a Job carries; the other options go over it.
 - The last JSON file of each row is the op's result, also printed on stdout. It names the files beside it as

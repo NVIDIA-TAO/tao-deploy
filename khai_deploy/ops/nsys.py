@@ -24,11 +24,10 @@ from typing import Optional
 
 from khai.core.cv.vocab import ErrorCode
 from khai.core.errors import CapabilityError, KhaiError
-from khai_deploy.ops.process import run_bounded
+from khai_deploy.ops.process import last_lines, run_bounded
 
 LOG = logging.getLogger(__name__)
 REPORT_SUFFIX, DATABASE_SUFFIX = ".nsys-rep", ".sqlite"
-QUOTED_LINES = 20  # of a program's output, in a failure
 PROGRESS_BAR = re.compile(r"^\[=*\d+% *\]\s*", re.MULTILINE)  # nsys draws one per percent
 RUN_RANGE = "ExecutionContext::enqueue"  # TensorRT's range around one run (enqueueV2 or V3)
 PUSH_POP_RANGE = 59  # NVTX_EVENTS.eventType of a range opened and closed on one thread
@@ -112,20 +111,51 @@ def _nsys(arguments: Sequence[str], output: Path, folder: Path, timeout_s: int) 
     return written
 
 
-def last_lines(written: str) -> str:
-    """The last ``QUOTED_LINES`` lines a program wrote."""
-    return "\n".join([line for line in written.splitlines() if line.strip()][-QUOTED_LINES:]) or "it wrote nothing"
-
-
 # --- Reading a trace -----------------------------------------------------------------------------------------------
 
 Range = tuple[int, int, str]  # start, end (ns) and text
+Shape = tuple[int, int, int]  # x, y, z
+
+
+@dataclass(frozen=True)
+class Launch:
+    """One kernel, copy or fill of a run: when it ran and when it was launched (ns), its name, its layer (None: outside
+    every layer) and, for a kernel, its grid (in blocks) and block size.
+    """
+
+    run: int
+    start: int
+    end: int
+    called: int
+    name: str
+    layer: Optional[str]
+    grid: Optional[Shape]
+    block: Optional[Shape]
 
 
 def read_runs(path: Path, layers: Collection[str], enqueued: int, profiled: int) -> Runs:
     """The average of the last ``profiled`` of the ``enqueued`` runs in the SQLite trace ``path`` of one engine whose
     layers are named ``layers``. ``op_failed`` when the trace does not hold those runs, or no GPU work in them.
     """
+    spans: dict[int, tuple[int, int]] = {}
+    result = Runs(0.0, defaultdict(lambda: defaultdict(Work)))
+    for launch in _launches(path, layers, enqueued, profiled):
+        first, last = spans.get(launch.run, (launch.start, launch.end))
+        spans[launch.run] = (min(first, launch.start), max(last, launch.end))
+        work = result.unattributed if launch.layer is None else result.layers[launch.layer][launch.name]
+        work.add((launch.end - launch.start) / NS_PER_MS / profiled, 1 / profiled)
+    result.span_ms = statistics.fmean((last - first) / NS_PER_MS for first, last in spans.values())
+    return result
+
+
+def read_kernels(path: Path, layers: Collection[str], enqueued: int) -> list[Launch]:
+    """The kernels of the last of the ``enqueued`` runs, in the order they were launched; as ``read_runs``."""
+    return sorted((launch for launch in _launches(path, layers, enqueued, 1) if launch.grid is not None),
+                  key=lambda launch: launch.called)
+
+
+def _launches(path: Path, layers: Collection[str], enqueued: int, profiled: int) -> list[Launch]:
+    """Every launch of the last ``profiled`` runs."""
     with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)) as connection:
         ranges = _ranges(connection)
         runs = sorted((start, end) for thread in ranges.values() for start, end, text in thread
@@ -133,26 +163,20 @@ def read_runs(path: Path, layers: Collection[str], enqueued: int, profiled: int)
         if len(runs) != enqueued:
             raise KhaiError(ErrorCode.OP_FAILED.value,
                             f"the trace has {len(runs)} engine runs of the {enqueued} made: it is not complete")
-        runs = runs[-profiled:]
+        runs, names, found = runs[-profiled:], set(layers), []
         starts = [start for start, _ in runs]
-        names = set(layers)
         finders = {thread: _Innermost(entry for entry in entries if entry[2] in names)
                    for thread, entries in ranges.items()}
-        spans: dict[int, tuple[int, int]] = {}
-        result = Runs(0.0, defaultdict(lambda: defaultdict(Work)))
-        for start, end, name, thread, called in _work(connection):
+        for start, end, name, thread, called, *shape in _work(connection):
             index = bisect_right(starts, called) - 1
             if index < 0 or called > runs[index][1]:
                 continue  # a warm-up run's, or the engine's loading
-            first, last = spans.get(index, (start, end))
-            spans[index] = (min(first, start), max(last, end))
             layer = finders[thread].at(called) if thread in finders else None
-            work = result.unattributed if layer is None else result.layers[layer][name]
-            work.add((end - start) / NS_PER_MS / profiled, 1 / profiled)
-    if not spans:
+            grid, block = (tuple(shape[:3]), tuple(shape[3:])) if shape else (None, None)
+            found.append(Launch(index, start, end, called, name, layer, grid, block))
+    if not found:
         raise KhaiError(ErrorCode.OP_FAILED.value, "the trace has no GPU work in the profiled runs")
-    result.span_ms = statistics.fmean((last - first) / NS_PER_MS for first, last in spans.values())
-    return result
+    return found
 
 
 class _Innermost:
@@ -193,21 +217,24 @@ def _ranges(connection: sqlite3.Connection) -> dict[int, list[Range]]:
     return found
 
 
-def _work(connection: sqlite3.Connection) -> Iterator[tuple[int, int, str, int, int]]:
-    """Every kernel, copy and fill: its start and end, its name, and the thread and time of its launch call."""
+def _work(connection: sqlite3.Connection) -> Iterator[tuple]:
+    """Every kernel, copy and fill: its start and end, its name, the thread and time of its launch call and, for a
+    kernel, its grid and block size (x, y, z of each).
+    """
     calls = {}
     if _has(connection, CALLS):
         calls = {(thread >> PROCESS_SHIFT, correlation): (thread, start) for thread, correlation, start in
                  connection.execute(f"SELECT globalTid, correlationId, start FROM {CALLS}")}
-    queries = [f"SELECT w.start, w.end, s.value, w.globalPid, w.correlationId FROM {table} w "
+    queries = [f"SELECT w.start, w.end, s.value, w.globalPid, w.correlationId, w.gridX, w.gridY, w.gridZ, "
+               f"w.blockX, w.blockY, w.blockZ FROM {table} w "
                "LEFT JOIN StringIds s ON s.id = w.shortName" for table in (KERNELS,) if _has(connection, table)]
     queries += [f"SELECT start, end, '{name}', globalPid, correlationId FROM {table}"
                 for table, name in COPIES.items() if _has(connection, table)]
     for query in queries:
-        for start, end, name, process, correlation in connection.execute(query):
+        for start, end, name, process, correlation, *shape in connection.execute(query):
             called = calls.get((process >> PROCESS_SHIFT, correlation))
             if called is not None:
-                yield start, end, name or "kernel", *called
+                yield start, end, name or "kernel", *called, *shape
 
 
 def _has(connection: sqlite3.Connection, table: str) -> bool:

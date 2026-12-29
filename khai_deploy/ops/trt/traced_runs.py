@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""One engine run a number of times, alone in a process: what ``profile_engine.nsys`` traces, as
+"""One engine run a number of times, alone in a process: what ``ops.profiled_engine`` starts under a profiler, as
 ``python -m khai_deploy.ops.trt.traced_runs <job.json>``.
 
 The job names the engine's file, its plugin libraries, the batch, the runs and the ``answer`` file. The answer is the
