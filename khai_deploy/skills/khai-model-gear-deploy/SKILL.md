@@ -220,12 +220,13 @@ when:
 ## Jobs and commands
 
 Every op runs as a Job (`khai-op run --job job.json ...`). `build_plugin`, `compile`, `run_engine`, `measure`,
-`profile_engine` and `profile_kernels` are also commands, for a workflow step or a shell that has no Job; each runs the same method, and takes what an earlier one wrote:
+`profile_engine` and `profile_kernels` are also commands (`evaluate --outputs` is a command only), for a workflow step or a shell that has no Job; each runs the same method, and takes what an earlier one wrote:
 
 ```bash
 khai-op build_plugin --sources plugin/ --define FFS_UP_EXPLICIT=1 --output plugin_out/
 khai-op compile --exported export/ --plugins plugin_out/libplugins.so --param optimization_level=5 --output engine/
 khai-op run_engine --compiled engine/ --samples samples/ --output run/
+khai-op evaluate --outputs run/ --task depth.stereo.v1 --data rows.jsonl --images images/ --reference eval/ --output score/
 khai-op measure --compiled engine/ --param timed_runs=200 --output measure/
 khai-op profile_engine --compiled engine/ --stages stages.json --output profile/
 khai-op profile_kernels --compiled engine/ --layers /classifier/layers.0/Conv_myl4_6 --output kernels/
@@ -236,6 +237,7 @@ khai-op profile_kernels --compiled engine/ --layers /classifier/layers.0/Conv_my
 | `build_plugin` | `--sources` (files or a folder), `--defines` (a JSON file), `--define NAME=VALUE` | `libplugins.so`, `build.log`, `build.json` |
 | `compile` | `--exported` (an export's folder, its `export.json`, or the export step's result), `--plugins`, `--graphs`, `--timing-cache`, `--deployment` (a JSON file; default: this machine's GPU) | `<graph>.engine`, `<graph>.engine.json`, `timing_cache.bin`, `plugins/`, `compile.json` |
 | `run_engine` | `--compiled` (`compile`'s folder or `compile.json`), `--samples` (a folder of `<sample>/<input>.npy`, or a JSON list of `{id, inputs}`), `--graph` | `outputs/<sample>/<output>.npy`, `outputs.json` (the manifest), `run_engine.json` |
+| `evaluate` | `--outputs` (`run_engine`'s folder), `--task`, `--data` (annotated rows; each `sample_id` is a sample of the run), `--images`, `--reference` (another run, or the folder of any `evaluate`, the checkpoint's too), `--gate METRIC=MAX_WORSE` (repeatable), `--option` | `measurements.json` (per sample), `evaluate.json` |
 | `measure` | `--compiled` (as `run_engine`), `--graphs`, `--guards` (a JSON list of `{task, metric, max or min}`; only those of task `system` are judged), `--deployment` | `measure.json` |
 | `profile_engine` | `--compiled` (as `run_engine`), `--graph`, `--stages` (a JSON list of `{stage, nodes}`) | `profile.json` (every layer), `trace.nsys-rep`, `profile_engine.json` |
 | `profile_kernels` | `--compiled` (as `run_engine`), `--graph`, `--layers` (names from `profile_engine`) | `counters.ncu-rep`, `profile_kernels.json` |
@@ -249,6 +251,12 @@ khai-op profile_kernels --compiled engine/ --layers /classifier/layers.0/Conv_my
 - `measure` times one compile per call, at `--param batch=N` unless the deployment sets a batch. To compare two compiles,
   call it for each in turn, several times (A, B, A, B, ...), so that a drift of the clock reaches both. A guard that does
   not hold is a result (`holds: false`, exit code 0), not a failure.
+- `evaluate` scores with the task's shared scorer, so an engine and its checkpoint compare number for number. Choose the
+  gate for the use: any metric of the task, in its own unit (`--gate epe=0.01 --gate bad_2px=0.002`); without `--gate` it
+  is the task's own (stereo depth: `bad_2px`, 0.002 worse), and a task without one needs `--gate`. The result has `holds`,
+  how much worse each metric is (negative: better) and the sample that got worst; a gate that does not hold is a result,
+  as for `measure`. The outputs must be the task's prediction as they are (stereo depth: `disparity`); outputs that need
+  postprocessing are not scored. It is khai's own command, in both images, with no Job form and no `--request`.
 - `compile` checks the graph against its `export.json` (digest, size, tensor names). Change a graph
   (e.g. to put a plugin's node in) with `khai-op edit_graph` of the PyTorch image, which writes both.
 - A `/` or another character a file name cannot hold becomes `_` in `<output>.npy`; `outputs.json` has the tensor's name.
