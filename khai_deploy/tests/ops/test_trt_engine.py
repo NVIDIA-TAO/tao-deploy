@@ -23,10 +23,10 @@ def _built(path):
         return build_engine(path, OPTIONS).serialized
 
 
-def test_the_timing_summary_is_the_median_p95_and_mean():
+def test_the_timing_summary_is_the_median_the_percentiles_and_the_mean():
     timing = summarize([4.0, 1.0, 3.0, 2.0, 100.0])
     assert (timing.runs, timing.median_ms, timing.mean_ms) == (5, 3.0, 22.0)
-    assert 80.0 < timing.p95_ms < 100.0
+    assert 80.0 < timing.p95_ms < timing.p99_ms < 100.0
     with pytest.raises(ValueError, match="no timed run"):
         summarize([])
 

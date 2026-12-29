@@ -9,9 +9,10 @@ The compiled engines (every one, or those the request's ``graphs`` names) are re
 They are loaded together, as the deployment holds them, at the deployment's batch (``params.batch`` when the
 deployment sets none); each one's ``memory_mb`` is the device memory its engine, execution context and I/O buffers
 took. Each engine is then timed alone with CUDA events on inputs of its shapes and types (``ops.cuda.timing``):
-untimed warm-up runs, then the median and p95 of the timed runs. With ``params.cuda_graph`` each run launches the engine
-as one captured CUDA graph (``ops.cuda.graph``); ``cuda_graph`` in its numbers says whether it did, as an engine CUDA
-cannot capture is launched normally.
+untimed warm-up runs, then the median, p95 and p99 of the timed runs. With ``params.cuda_graph`` each run launches
+the engine as one captured CUDA graph (``ops.cuda.graph``); ``cuda_graph`` in its numbers says whether it did, as
+an engine CUDA cannot capture is launched normally. ``target.gpu_state`` has the clocks during the timed runs and
+the power setting (``ops.gpu_state``).
 
 ``params.combine`` says which numbers are the measurement: ``sum``, every timed graph's added (one batch through
 each graph in turn), or one graph's; each graph's own numbers are under ``measured.graphs``. ``holds``: every
@@ -36,6 +37,7 @@ from khai_deploy.ops.compiled import StagedEngine, needed_plugins, plugin_librar
 from khai_deploy.ops.cuda import graph as cuda_graph
 from khai_deploy.ops.cuda.context import CudaContext, cuda_context
 from khai_deploy.ops.cuda.timing import Timing, summarize, time_runs
+from khai_deploy.ops.gpu_state import GpuMonitor, gpu_monitor
 from khai_deploy.ops.hardware import check_runs_here, hardware_profile
 from khai_deploy.ops.trt.engine import EngineRunner
 from khai_deploy.ops.trt.plugins import load_plugin_libraries
@@ -52,7 +54,7 @@ MS_PER_S = 1000.0
 
 @register(Method.TRT_LATENCY)
 class TrtLatency(MeasureMethod):
-    """Time TensorRT engines: median and p95 latency, throughput and device memory."""
+    """Time TensorRT engines: median, p95 and p99 latency, throughput and device memory."""
 
     def run(self, request: Mapping[str, Any], context: Any) -> dict[str, Any]:
         """The ``DeploymentCheck``: the measurement (``params.combine``), each graph's, where it was taken, the
@@ -93,7 +95,10 @@ class TrtLatency(MeasureMethod):
                 check_runs_here(engine.metadata.hardware.to_json(), engine.metadata.build.hardware_compatibility,
                                 here, engine.graph)
             load_plugin_libraries(libraries)
-            graphs = self._measure(engines, device, batch)
+            monitor = gpu_monitor(device)
+            graphs = self._measure(engines, device, batch, monitor)
+            gpu_state = monitor.state()
+        LOG.info("GPU state: %s", ", ".join(f"{key} {value}" for key, value in gpu_state.items() if value is not None))
         measured = {**self._combined(graphs, combine, batch), "combine": combine, "graphs": graphs}
         guards = [guard.to_json() for guard in parsed.guards if guard.task == SYSTEM_TASK]
         result = {
@@ -102,7 +107,8 @@ class TrtLatency(MeasureMethod):
             "measured": measured,
             "target": {"device": deployment.device, "measured_on": here["gpu"],
                        "estimated": not measured_on_device(deployment.device, here["gpu"]),
-                       "runs": self.params["timed_runs"], "batch": batch, "hardware": here},
+                       "runs": self.params["timed_runs"], "batch": batch, "hardware": here,
+                       "gpu_state": gpu_state},
             "method": self.name,
             "checkpoint": parsed.compiled.checkpoint.to_json(),
         }
@@ -129,7 +135,8 @@ class TrtLatency(MeasureMethod):
                                   f"({', '.join(graphs)})")
         return combine
 
-    def _measure(self, engines: Sequence[StagedEngine], device: CudaContext, batch: int) -> dict[str, dict[str, Any]]:
+    def _measure(self, engines: Sequence[StagedEngine], device: CudaContext, batch: int,
+                 monitor: GpuMonitor) -> dict[str, dict[str, Any]]:
         """Each engine's numbers at ``batch``: loaded together (the device memory each one took), then timed alone."""
         graphs: dict[str, dict[str, Any]] = {}
         with ExitStack() as stack:
@@ -147,12 +154,13 @@ class TrtLatency(MeasureMethod):
                 captured = cuda_graph.capture(stream, runner.enqueue) if self.params["cuda_graph"] else None
                 with captured or nullcontext():
                     timing = summarize(time_runs(device.cuda, stream, captured.launch if captured else runner.enqueue,
-                                                 self.params["warmup_runs"], self.params["timed_runs"]))
+                                                 self.params["warmup_runs"], self.params["timed_runs"],
+                                                 monitor.sampling()))
                 graphs[engine.graph] = {**_latency(timing, batch), **graphs[engine.graph],
                                         "cuda_graph": captured is not None}
-                LOG.info("%s at batch %d%s: median %.3f ms, p95 %.3f ms, %.1f MiB", engine.graph, batch,
+                LOG.info("%s at batch %d%s: median %.3f ms, p95 %.3f ms, p99 %.3f ms, %.1f MiB", engine.graph, batch,
                          " as a CUDA graph" if captured else "", timing.median_ms, timing.p95_ms,
-                         graphs[engine.graph]["memory_mb"])
+                         timing.p99_ms, graphs[engine.graph]["memory_mb"])
         return graphs
 
     @staticmethod
@@ -163,14 +171,15 @@ class TrtLatency(MeasureMethod):
         if combine != SUM:
             return dict(graphs[combine])
         total = {key: round(sum(numbers[key] for numbers in graphs.values()), 3)
-                 for key in ("latency_ms", "latency_p95_ms", "memory_mb", "engine_mb")}
+                 for key in ("latency_ms", "latency_p95_ms", "latency_p99_ms", "memory_mb", "engine_mb")}
         return {**total, "throughput_per_s": _throughput(total["latency_ms"], batch),
                 "cuda_graph": all(numbers["cuda_graph"] for numbers in graphs.values())}
 
 
 def _latency(timing: Timing, batch: int) -> dict[str, float]:
-    """A timing's median and p95 and the throughput at the median."""
+    """A timing's median, p95 and p99 and the throughput at the median."""
     return {"latency_ms": round(timing.median_ms, 4), "latency_p95_ms": round(timing.p95_ms, 4),
+            "latency_p99_ms": round(timing.p99_ms, 4),
             "throughput_per_s": _throughput(timing.median_ms, batch)}
 
 

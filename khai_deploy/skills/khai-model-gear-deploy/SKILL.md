@@ -61,9 +61,9 @@ CUDA events on inputs of its shapes and types: `warmup_runs` untimed, then `time
 (default true) launches the engine as one captured CUDA graph, as `trtexec --useCudaGraph` does, which leaves out the gaps
 of launching its kernels one by one; set it to false to time an application that does not use CUDA graphs. An engine CUDA
 cannot capture is launched normally: `cuda_graph` in the numbers says how it was timed. Each graph's numbers
-are under `measured.graphs`: `latency_ms` (the median), `latency_p95_ms`, `throughput_per_s`, `memory_mb` (the
-device memory its engine, execution context and I/O buffers took) and `engine_mb`. `params.combine` decides which
-numbers are the measurement the guards read: `sum` (default: every timed graph's latency, p95, memory and size
+are under `measured.graphs`: `latency_ms` (the median), `latency_p95_ms`, `latency_p99_ms`, `throughput_per_s`,
+`memory_mb` (the device memory its engine, execution context and I/O buffers took) and `engine_mb`. `params.combine` decides which
+numbers are the measurement the guards read: `sum` (default: every timed graph's latency, p95, p99, memory and size
 added, one batch through each graph in turn) or one graph's name, e.g. `vision`. `holds`: every `system` guard of
 the KPI holds on it. `target.estimated` is true unless the GPU is the deployment's device: `local`, or a GPU whose
 name has a part of `deployment.device`'s (`a100` matches "NVIDIA A100 80GB PCIe"; vendor and family words, memory
@@ -82,11 +82,19 @@ sizes and form factors do not count). The Job fails typed when:
 The plugin libraries `compiled.plugins` names are loaded before the engines, with the same check as
 `compile.tensorrt`'s.
 
-On a Jetson whose clocks are not locked, the same engine is timed at one of two levels, and it changes between runs or
-within one: 33.5 or 31.9 ms for the FFS d48 engine on a Thor in MAXN, with the GPU clock at its maximum both times. A
-burst of memory traffic moves it to the faster one, so it is probably the memory clock. A longer warm-up does not help.
-Lock the clocks (`sudo jetson_clocks`) before measuring; without that, compare engines only in alternating calls and
-repeat a call whose level differs.
+`target.gpu_state` says at which clocks and power setting it was timed: `clock_mhz` (the median of the GPU clock, sampled
+during the timed runs), `clock_lowest_mhz`, `clock_limit_mhz` (the highest the GPU may run at now), and on a Jetson
+`clocks_locked` and `power_mode` (e.g. `MAXN`), on another GPU `memory_clock_mhz` and `power_limit_w`. A field the machine
+does not give is left out or null. The container does not see a Jetson's power mode unless the host's files are mounted:
+`-v /var/lib/nvpmodel:/var/lib/nvpmodel:ro -v /etc/nvpmodel.conf:/etc/nvpmodel.conf:ro`. A guard may name any number of
+`measured`, e.g. `latency_p99_ms`; with the default 100 `timed_runs` the p99 is about the second slowest run, so time 1000
+or more to judge it.
+
+A Thor times the same engine at one of two levels, about 5% apart, and moves between them from one run to the next or
+within one: 33.5 or 31.9 ms for the FFS d48 engine. `gpu_state` does not tell them apart: the GPU clock is at its maximum
+in both. Neither a longer warm-up nor locking the clocks (`sudo jetson_clocks`: GPU, CPU and memory at their maximum) keeps
+it at one. Memory beyond the GPU's cache is slower at the slow level, arithmetic is not; why is not known. So compare
+engines only in alternating calls (A, B, A, B, ...), at least three of each, and only calls of the same level.
 
 ## `run_engine.tensorrt`
 

@@ -22,7 +22,8 @@ def measure(argv: Sequence[str]) -> None:
     """``khai-op measure``: engines -> ``measure.json`` (the ``DeploymentCheck``) in ``--output``."""
     parser = command_parser(
         Operation.MEASURE,
-        "Time compiled TensorRT engines on this machine's GPU: median and p95 latency, throughput and device memory. "
+        "Time compiled TensorRT engines on this machine's GPU: median, p95 and p99 latency, throughput, device memory, "
+        "and the GPU clock and power mode they were taken at. "
         f"Writes {REPORT} into --output. A guard that does not hold is not a failure: it is the result's holds.")
     given = parser.add_mutually_exclusive_group(required=True)
     given.add_argument("--compiled", type=Path, metavar="PATH",

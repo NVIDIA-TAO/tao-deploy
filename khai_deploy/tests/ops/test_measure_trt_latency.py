@@ -113,11 +113,14 @@ def test_a_gpu_is_the_deployment_device_when_a_specific_part_of_its_name_matches
 
 
 def test_sum_adds_every_graphs_numbers_and_a_graph_name_reports_that_graphs():
-    graphs = {"vision": {"latency_ms": 10.0, "latency_p95_ms": 11.0, "throughput_per_s": 800.0, "memory_mb": 900.0,
+    graphs = {"vision": {"latency_ms": 10.0, "latency_p95_ms": 11.0, "latency_p99_ms": 12.0,
+                         "throughput_per_s": 800.0, "memory_mb": 900.0,
                          "engine_mb": 800.0, "cuda_graph": True},
-              "text": {"latency_ms": 6.0, "latency_p95_ms": 7.0, "throughput_per_s": 1333.3, "memory_mb": 1400.0,
+              "text": {"latency_ms": 6.0, "latency_p95_ms": 7.0, "latency_p99_ms": 7.5,
+                       "throughput_per_s": 1333.3, "memory_mb": 1400.0,
                        "engine_mb": 1300.0, "cuda_graph": False}}
-    assert TrtLatency._combined(graphs, "sum", 8) == {"latency_ms": 16.0, "latency_p95_ms": 18.0, "memory_mb": 2300.0,
+    assert TrtLatency._combined(graphs, "sum", 8) == {"latency_ms": 16.0, "latency_p95_ms": 18.0,
+                                                      "latency_p99_ms": 19.5, "memory_mb": 2300.0,
                                                       "engine_mb": 2100.0, "throughput_per_s": 500.0,
                                                       "cuda_graph": False}
     assert TrtLatency._combined(graphs, "text", 8) == graphs["text"]
@@ -168,11 +171,14 @@ def test_a_check_deployment_job_times_the_engines_and_judges_the_system_guards(c
     target, measured = check["target"], check["measured"]
     assert (target["device"], target["estimated"], target["runs"], target["batch"]) == ("local", False, 10, 4)
     assert target["measured_on"] == target["hardware"]["gpu"]
+    state = target["gpu_state"]
+    assert 0 < state["clock_lowest_mhz"] <= state["clock_mhz"] <= state["clock_limit_mhz"]
+    assert ("clocks_locked" if target["hardware"]["platform"] == "jetson" else "power_limit_w") in state
     assert measured["combine"] == "sum" and set(measured["graphs"]) == {"image", "matmul"}
-    for key in ("latency_ms", "latency_p95_ms", "engine_mb"):
+    for key in ("latency_ms", "latency_p95_ms", "latency_p99_ms", "engine_mb"):
         assert measured[key] == pytest.approx(sum(graph[key] for graph in measured["graphs"].values()), abs=1e-2)
     for graph in measured["graphs"].values():
-        assert 0 < graph["latency_ms"] <= graph["latency_p95_ms"] and graph["engine_mb"] > 0
+        assert 0 < graph["latency_ms"] <= graph["latency_p95_ms"] <= graph["latency_p99_ms"] and graph["engine_mb"] > 0
         # throughput is computed at the unrounded median: the tiny engines' rounded latency is off by up to 1%
         assert graph["memory_mb"] >= 0 and graph["throughput_per_s"] == pytest.approx(4000 / graph["latency_ms"],
                                                                                          rel=1e-2)
