@@ -1,15 +1,13 @@
-# The ops this gear package starts as Jobs. tests/gear/test_ops_yaml.py checks it against the builders and
-# against `khai-op describe`. measure_students is not built and starts nothing; no step starts run_engine,
-# build_plugin, profile_engine or profile_kernels: a workflow the agent composes does.
+# The model gear's ops in this image. `started_by` names KHAI's step cards (khai/skills/<skill>/skill.yaml) that
+# start an op. tests/gear/test_ops_yaml.py checks this file against the cards and against `khai-op describe`.
 ops:
   - name: measure
-    summary: Measure a checkpoint or students where they run, on samples of a dataset role.
-    # The steps still send a checkpoint, which only the model stack's local_gpu (when chosen) can time. The
-    # default method, the deploy stack's trt_latency, is built and times engines (EngineMeasureRequest: the
-    # compiled slot), which the steps send once khai binds the deployment-checker kind to it; trt_accuracy is
-    # a registered skeleton.
-    stack: model
-    started_by: [check_deployment, student_eval]  # also a deploy stack command: khai-op measure --compiled ...
+    summary: Time the engines of a model on the GPU they were built for, and say whether the limits hold.
+    # EngineMeasureRequest. The step card sends the first four after the version; the others are optional.
+    # trt_accuracy is a registered skeleton. The model stack has a method for this op too (local_gpu: it times a
+    # PyTorch checkpoint); no step of KHAI uses it.
+    stack: deploy
+    started_by: [model-gear/measure]
     components: [student.check-deployment, student.evaluate]
     inputs: [schema_version, model, compiled, deployment, guards, graphs, dataset, dataset_role, method]
     outputs: [holds, measured, target, method, checkpoint]   # DeploymentCheck; the step also reads `holds` alone
@@ -17,18 +15,18 @@ ops:
   - name: compile
     summary: Build an engine for the deployment target from each graph of the chosen student's export.
     stack: deploy
-    started_by: [compile]                    # also a command: khai-op compile --exported ... --output ...
+    started_by: [model-gear/compile]
     components: [student.compile]
-    # CompileRequest: the step sends the exported slot (the export step's whole result) and the deployment;
-    # graphs (default every graph), timing_cache and plugins (TensorRT plugin libraries, loaded in order after
-    # a duplicate-name check) are optional, and the step sends none of them.
+    # CompileRequest: the step card sends the export step's whole result (`exported`) and the deployment;
+    # graphs (default every graph), timing_cache and plugins (TensorRT plugin libraries, loaded in order after a
+    # duplicate-name check) are optional; the card sends the last two when a step gives them.
     inputs: [schema_version, model, exported, deployment, graphs, timing_cache, plugins]
-    outputs: [engines, checkpoint, precision, hardware, timing_cache, plugins]  # Compiled: the engine slot reads it
+    outputs: [engines, checkpoint, precision, hardware, timing_cache, plugins]   # Compiled: the step's output `engine` is all of it
     methods: [tensorrt]                      # TensorRT build on the Job's GPU (runtime trt only)
   - name: run_engine
     summary: Run one compiled engine on samples of input tensors and keep every output as it came out.
     stack: deploy
-    started_by: []                           # also a command: khai-op run_engine --compiled ... --samples ...
+    started_by: [model-gear/run-engine]      # also a command: khai-op run_engine --compiled ... --samples ...
     components: [student.run-engine]
     # EngineRunRequest: the compile result (engines, engine.json, plugin libraries), the graph (needed when the
     # compile has several engines) and the samples, each an id and an .npy per engine input, fed as it is.
@@ -38,7 +36,7 @@ ops:
   - name: build_plugin
     summary: Build custom layers' CUDA C++ source files into a TensorRT plugin library that compile loads.
     stack: deploy
-    started_by: []                           # also a command: khai-op build_plugin --sources ... --output ...
+    started_by: [model-gear/build-plugin]    # also a command: khai-op build_plugin --sources ... --output ...
     components: [student.build-plugin]
     # PluginBuildRequest: the source files, each a path in the source tree and its content, and the macros to set.
     inputs: [schema_version, sources, defines]
@@ -47,7 +45,7 @@ ops:
   - name: profile_engine
     summary: Find where one compiled engine's GPU time goes, per layer and per stage of the model.
     stack: deploy
-    started_by: []                           # also a command: khai-op profile_engine --compiled ... --output ...
+    started_by: [model-gear/profile-engine]  # also a command: khai-op profile_engine --compiled ... --output ...
     components: [student.profile-engine]
     # EngineProfileRequest: the compile result, the graph (needed when the compile has several engines) and the
     # stages, each a name and its ONNX nodes (names, or patterns with *); without stages, the layers only.
@@ -57,7 +55,7 @@ ops:
   - name: profile_kernels
     summary: Read the hardware counters of the kernels of chosen engine layers, and say what limits each.
     stack: deploy
-    started_by: []                           # also a command: khai-op profile_kernels --compiled ... --layers ...
+    started_by: [model-gear/profile-kernels] # also a command: khai-op profile_kernels --compiled ... --layers ...
     components: [student.profile-kernels]
     # KernelProfileRequest: the compile result, the graph (needed when the compile has several engines) and the
     # layers, by the names profile_engine gives.

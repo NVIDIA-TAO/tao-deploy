@@ -1,22 +1,21 @@
 ---
 name: khai-model-gear-deploy
-description: Use when running or debugging the model gear's ops in the deploy container (building TensorRT engines, measuring them on the GPU) - which KHAI step starts each op, when it fails, and what is not built yet.
+description: Use when running or debugging the model gear's ops in the deploy container (building TensorRT engines and plugins, running engines on input tensors, measuring and profiling them on the GPU) - which KHAI step starts each op, when it fails, and what is not built yet.
 ---
 
 # The model gear, ops of the deploy container
 
-The model gear makes a small copy of the best model that meets the limits of its deployment. The gear itself is
-KHAI's. This package holds only the ops that its steps start in the deploy container. A step is a step card in KHAI,
-and a gear is a workflow file made of such steps:
+The model gear makes a given model fast enough for a device. The gear itself is KHAI's. This package holds only its ops
+that run in the deploy container. KHAI starts each one as a Job, from a step card, and each is a command too:
+`khai-op <name>`. There is no ready workflow file: an agent chooses the ops and their order.
 
 | What | Where (tao-core) |
 |---|---|
-| What the gear does, and its ready workflow file | `khai/skills/model-gear/` |
-| The two steps of this package: card (`skill.yaml`) and text (`SKILL.md`) | `khai/skills/model-gear/compile/`, `khai/skills/model-gear/measure/` |
-| The rules that decide in the host | `khai/skills/model-gear/ladder/scripts/`, `khai/skills/model-gear/gear.py` |
+| What the gear does, and how an agent composes its ops | `khai/skills/model-gear/SKILL.md` |
+| The steps of this package: card (`skill.yaml`) and text (`SKILL.md`) | `khai/skills/model-gear/{compile,measure,run-engine,build-plugin,profile-engine,profile-kernels}/` |
 
-Change a rule or the order of the steps there, not here. The steps that quantize and export the model start ops of
-the PyTorch container (tao-pytorch, `khai_pytorch`).
+The steps that export the model, quantize it and change its graphs start ops of the PyTorch container (tao-pytorch,
+`khai_pytorch`).
 
 ## The ops
 
@@ -27,8 +26,12 @@ one. `tests/gear/test_ops_yaml.py` keeps it equal to the cards.
 |---|---|---|---|
 | `compile` | Builds an engine from each graph of an export (`CompileRequest`), with `engine.json` beside each. | `student.compile` | `model-gear/compile` |
 | `measure` | Times the engines, and says whether the plan's limits hold (`EngineMeasureRequest`). | `student.check-deployment` | `model-gear/measure` |
+| `run_engine` | Runs an engine on input tensors, and keeps its raw outputs. | `student.run-engine` | `model-gear/run-engine` |
+| `build_plugin` | Builds CUDA C++ sources into a TensorRT plugin library, which `compile` loads. | `student.build-plugin` | `model-gear/build-plugin` |
+| `profile_engine` | Finds where an engine's GPU time goes, per layer and per stage (nsys). | `student.profile-engine` | `model-gear/profile-engine` |
+| `profile_kernels` | Reads the hardware counters of chosen layers' kernels (ncu). | `student.profile-kernels` | `model-gear/profile-kernels` |
 
-An engine runs only on the type of GPU it was built on. So KHAI runs both steps on a worker with the GPU of the
+An engine runs only on the type of GPU it was built on. So KHAI runs these steps on a worker with the GPU of the
 deployment.
 
 ## `compile.tensorrt`
@@ -267,10 +270,10 @@ khai-op profile_kernels --compiled engine/ --layers /classifier/layers.0/Conv_my
 
 | What | Behaviour |
 |---|---|
-| Method `measure.trt_accuracy` | A registered skeleton: its Job fails with `not_implemented`. No step of KHAI uses it. The model gear scores the quantized PyTorch checkpoint, not the engine. |
+| Method `measure.trt_accuracy` | A registered skeleton: its Job fails with `not_implemented`. No step of KHAI uses it. `khai-op evaluate --outputs` scores what `run_engine` kept. |
 
 ## Where the ops run
 
-Both ops run in the deploy container. The front matter of khai's `khai/skills/model-gear/SKILL.md` names the image (`images.deploy`). The
-model stack of the PyTorch container also has a method for `measure`, `local_gpu`, which times a PyTorch checkpoint.
-No step of KHAI uses it.
+These ops run in the deploy container. The front matter of khai's `khai/skills/model-gear/SKILL.md` names the image
+(`images.deploy_jetson`). The model stack of the PyTorch container also has a method for `measure`, `local_gpu`, which
+times a PyTorch checkpoint. No step of KHAI uses it.
