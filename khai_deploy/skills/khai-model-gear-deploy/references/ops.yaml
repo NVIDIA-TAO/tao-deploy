@@ -7,7 +7,7 @@ ops:
     # trt_accuracy is a registered skeleton. The model stack has a method for this op too (local_gpu: it times a
     # PyTorch checkpoint); no step of KHAI uses it.
     stack: deploy
-    started_by: [model-measure]
+    started_by: [model-gear/measure]
     components: [student.check-deployment, student.evaluate]
     inputs: [schema_version, model, compiled, deployment, guards, graphs, dataset, dataset_role, method]
     outputs: [holds, measured, target, method, checkpoint]   # DeploymentCheck; the step also reads `holds` alone
@@ -15,7 +15,7 @@ ops:
   - name: compile
     summary: Build an engine for the deployment target from each graph of the chosen student's export.
     stack: deploy
-    started_by: [model-compile]
+    started_by: [model-gear/compile]
     components: [student.compile]
     # CompileRequest: the step card sends the export step's whole result (`exported`) and the deployment;
     # graphs (default every graph) and timing_cache are optional, and the card sends neither.

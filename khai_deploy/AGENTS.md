@@ -4,7 +4,7 @@
 
 Own the deploy part of the CV model gear's ops: the `khai.stacks` ops plug-in `khai_deploy.ops` (the
 deploy stack's compile methods and anything else that runs in the deploy container). The deployment
-steps are khai's (tao-khai `khai/skills/model-compile/`, `khai/skills/model-measure/`); change them there.
+steps are khai's (tao-khai `khai/skills/model-gear/compile/`, `khai/skills/model-gear/measure/`); change them there.
 This folder is both
 the project root (the `khai-deploy` distribution) and the import package `khai_deploy`; TAO's code
 and root files elsewhere in the repository are untouched and nothing here imports `nvidia_tao_*`.

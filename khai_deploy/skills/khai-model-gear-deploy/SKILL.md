@@ -12,8 +12,8 @@ and a gear is a workflow file made of such steps:
 | What | Where (tao-core) |
 |---|---|
 | What the gear does, and its ready workflow file | `khai/skills/model-gear/` |
-| The two steps of this package: card (`skill.yaml`) and text (`SKILL.md`) | `khai/skills/model-compile/`, `khai/skills/model-measure/` |
-| The rules that decide in the host | `khai/skills/model-ladder/scripts/`, `khai/skills/model-gear/gear.py` |
+| The two steps of this package: card (`skill.yaml`) and text (`SKILL.md`) | `khai/skills/model-gear/compile/`, `khai/skills/model-gear/measure/` |
+| The rules that decide in the host | `khai/skills/model-gear/ladder/scripts/`, `khai/skills/model-gear/gear.py` |
 
 Change a rule or the order of the steps there, not here. The steps that quantize and export the model start ops of
 the PyTorch container (tao-pytorch, `khai_pytorch`).
@@ -25,8 +25,8 @@ one. `tests/gear/test_ops_yaml.py` keeps it equal to the cards.
 
 | Op | What it does | Component | Started by |
 |---|---|---|---|
-| `compile` | Builds an engine from each graph of an export (`CompileRequest`), with `engine.json` beside each. | `student.compile` | `model-compile` |
-| `measure` | Times the engines, and says whether the plan's limits hold (`EngineMeasureRequest`). | `student.check-deployment` | `model-measure` |
+| `compile` | Builds an engine from each graph of an export (`CompileRequest`), with `engine.json` beside each. | `student.compile` | `model-gear/compile` |
+| `measure` | Times the engines, and says whether the plan's limits hold (`EngineMeasureRequest`). | `student.check-deployment` | `model-gear/measure` |
 
 An engine runs only on the type of GPU it was built on. So KHAI runs both steps on a worker with the GPU of the
 deployment.

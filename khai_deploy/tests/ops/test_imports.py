@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 """The ops package never imports the harness, where the deployment steps now live
-(``khai/skills/model-*``; the old ``khai_deploy.gear`` stays forbidden).
+(``khai/skills/model-gear/``; the old ``khai_deploy.gear`` stays forbidden).
 lint-imports cannot name ``khai.harness`` — a subpackage of the external ``khai`` distribution — so
 this AST check covers that boundary."""
 import ast
