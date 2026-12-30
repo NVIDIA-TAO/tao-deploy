@@ -21,7 +21,7 @@ Sources: khai-cv `120c0ee`, khai-harness `9be804b`, khai-core `e01007e`.
 
 The distribution is `khai-deploy`. It is found through the `khai.stacks` entry point (op side). The
 deployment steps, once `khai_deploy.gear`, moved back to khai
-(`khai.harness.cv.runner.gears.model_gear.deploy`), so the host needs no install of this repository.
+(`khai/skills/model-gear/compile/`, `khai/skills/model-gear/measure/`), so the host needs no install of this repository.
 
 ## Notes
 

@@ -1,9 +1,8 @@
 # khai-deploy
 
 The deploy part of the KHAI model gear: its ops (the `compile` methods and the `deploy` stack plug-in
-of the operation container — TensorRT engine builds and on-target measurement). The deployment steps
-the host's workflow runner calls (`check_deployment`, `measure_students`, `student_eval`, `compile`)
-are khai's own, `khai.harness.cv.runner.gears.model_gear.deploy` in tao-khai.
+of the operation container — TensorRT engine builds and on-target measurement). The steps that
+start them are khai's own, `khai/skills/model-gear/compile/` and `khai/skills/model-gear/measure/` in tao-khai.
 
 - `ops/` runs in the deploy container: it may import `khai.core.cv` and `khai.op`; never
   `khai.harness`, `khai_data_services` or `khai_pytorch`.

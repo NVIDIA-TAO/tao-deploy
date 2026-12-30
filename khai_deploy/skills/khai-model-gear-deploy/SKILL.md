@@ -1,42 +1,35 @@
 ---
 name: khai-model-gear-deploy
-description: Use when running or debugging the model gear's deployment steps (deployment check, student scoring on the target, compile) - what each step does, where it stops, and what is not built yet.
+description: Use when running or debugging the model gear's ops in the deploy container (building TensorRT engines, measuring them on the GPU) - which KHAI step starts each op, when it fails, and what is not built yet.
 ---
 
-# The model gear, deploy part
+# The model gear, ops of the deploy container
 
-The rules of the model gear's steps that decide about the deployment — measuring a model where it runs and
-compiling it for its target — are khai's (tao-khai `khai/harness/cv/runner/gears/model_gear/deploy.py`); this
-package holds the ops they start. The other model-gear steps (`fit`, `search_student`, `distill`,
-`keep_pareto`, `quantize`) are beside them in khai's `model_gear`. A rule decides from numbers and metadata only;
-the measuring and the compiling are Jobs in an operation container.
+The model gear makes a small copy of the best model that meets the limits of its deployment. The gear itself is
+KHAI's. This package holds only the ops that its steps start in the deploy container. A step is a step card in KHAI,
+and a gear is a workflow file made of such steps:
 
-## Workflow
+| What | Where (tao-core) |
+|---|---|
+| What the gear does, and its ready workflow file | `khai/skills/model-gear/` |
+| The two steps of this package: card (`skill.yaml`) and text (`SKILL.md`) | `khai/skills/model-gear/compile/`, `khai/skills/model-gear/measure/` |
+| The rules that decide in the host | `khai/skills/model-gear/ladder/scripts/`, `khai/skills/model-gear/gear.py` |
 
-One workflow, a configuration file in khai: `khai/core/cv/workflows/model_gear/compress.yaml`. Its deployment
-steps are `measure_students` and `student_eval` in each search round, and `compile` and `student_eval` in the
-final section, where `compile` builds from the `export` step just before it. `check_deployment` is a step type
-of the catalog that no predefined workflow uses.
+Change a rule or the order of the steps there, not here. The steps that quantize and export the model start ops of
+the PyTorch container (tao-pytorch, `khai_pytorch`).
 
-**`compress` does not build today**: its first step, `fit` (in khai's `model_gear`), is not built, and neither
-is `measure_students`.
+## The ops
 
-## The deployment steps
+`references/ops.yaml` lists the ops with their inputs, outputs and methods, and names the step cards that start each
+one. `tests/gear/test_ops_yaml.py` keeps it equal to the cards.
 
-| Step | What it does | Runs | Component | Op | Stops when |
-|---|---|---|---|---|---|
-| `check_deployment` | Measures a checkpoint where it runs, timed on samples of a dataset role, and says whether the KPI's guards hold. | Job | `student.check-deployment` | `measure` | the guards hold: `deployment_met` |
-| `measure_students` | Profiles every candidate on the target before any training. | not built | none | none | not built |
-| `student_eval` | Scores the students, or the chosen student, on a dataset role against the KPI, measured where they deploy. A search round's scores join the search history. | Job | `student.evaluate` | `measure` | never |
-| `compile` | Builds an engine for the deployment target from each graph of the chosen student's export (`CompileRequest`: the `exported` slot), with `engine.json` beside each; the engine slot reads the whole result (`Compiled`). | Job | `student.compile` | `compile` | never |
+| Op | What it does | Component | Started by |
+|---|---|---|---|
+| `compile` | Builds an engine from each graph of an export (`CompileRequest`), with `engine.json` beside each. | `student.compile` | `model-gear/compile` |
+| `measure` | Times the engines, and says whether the plan's limits hold (`EngineMeasureRequest`). | `student.check-deployment` | `model-gear/measure` |
 
-## Decisions
-
-None. This package has no decision point, registers no in-process component and never parks a step to ask.
-
-## What is asked
-
-Nothing.
+An engine runs only on the type of GPU it was built on. So KHAI runs both steps on a worker with the GPU of the
+deployment.
 
 ## `compile.tensorrt`
 
@@ -83,14 +76,10 @@ sizes and form factors do not count). The Job fails typed when:
 
 | What | Behaviour |
 |---|---|
-| Step `measure_students` | Building a workflow that uses it fails with `not_implemented`: profiling candidates on the target before training needs a measure component for students. |
-| Method `measure.trt_accuracy` | A registered skeleton in the deploy stack: a `student_eval` Job fails with `not_implemented`. |
-| Steps sending engines | `trt_latency` is the default `measure` method, but `check_deployment` still sends a checkpoint, which it cannot time: its Job fails with `invalid_arguments` until khai's step sends the compiled engines. `local_gpu` (the model stack: times the PyTorch model on the worker's device) runs only when chosen, e.g. `methods.measure.default: local_gpu` in the site's CV defaults, and only where `measure` Jobs go to the PyTorch image: khai's built-in config sends them to the deploy image. |
+| Method `measure.trt_accuracy` | A registered skeleton: its Job fails with `not_implemented`. No step of KHAI uses it. The model gear scores the quantized PyTorch checkpoint, not the engine. |
 
 ## Where the ops run
 
-The method a Job carries decides which container can run it. `measure` with `trt_latency` / `trt_accuracy`
-(the default) runs in the deploy container; with `local_gpu`, in the PyTorch container (stack `model`). `compile` is an operation of the `deploy` stack and runs in the deploy container.
-khai's built-in config (`khai/apps/config/khai-cv.json`) picks the image per operation: `compile` and `measure`
-in the deploy image.
-`ops.yaml` lists the ops this package starts.
+Both ops run in the deploy container. The front matter of khai's `khai/skills/model-gear/SKILL.md` names the image (`images.deploy`). The
+model stack of the PyTorch container also has a method for `measure`, `local_gpu`, which times a PyTorch checkpoint.
+No step of KHAI uses it.
